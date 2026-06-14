@@ -1,0 +1,2191 @@
+# Beat Kitchen Studio - Context for Claude
+
+> Auto-generated on 2026-06-14 15:37
+> Use this document to give Claude context about Beat Kitchen's systems.
+
+---
+
+
+---
+
+# START_HERE.md
+
+# START_HERE.md — The Single Source of Truth Hub
+
+> **Every agent reads this file on startup.** This is the enforced SSOT for the Beat Kitchen ecosystem.
+> If you need to document something, it goes here or in a doc that this file points to — NOT in MEMORY.md.
+> MEMORY.md is for user preferences, feedback corrections, and pointers. It is not a knowledge base.
+
+**Session naming**: Nathan pastes an ALL CAPS title at the start of each chat. Include it in all commits: `[SESSION TITLE] description`.
+
+**ICCP inbox scan (HARD STOP — before any user-requested work)**: Every session MUST, as one of its first actions, scan for ICCPs addressed to it. ICCPs arrive as git commits with subject format `[FROM → YOUR SESSION TITLE]`. Other sessions cannot trigger you — you have to look. Run:
+
+```bash
+cd [local-path]
+git fetch --all
+git log --all --since="14 days ago" --pretty=format:"%h %ai %s" | grep -iE "→ <YOUR SESSION TITLE>"
+```
+
+For each match: read the commit body (`git show <sha>`), act on it OR explicitly defer with a reason. Do not start the user's new request until the inbox is clear or explicitly deferred. Re-run the scan whenever the user says "check your message" / "pull" / "any new ICCPs?" or whenever you switch tasks / finish a milestone.
+
+**ICCP end-of-turn report (HARD STOP)**: If you send an ICCP during a turn, your end-of-turn status to Nathan MUST end with: *"Your next: go to <recipient agent> and tell them to pull commit `<sha>`."* — never "nothing for you to do" when work is queued for another session. Agents only act when reloaded. See `feedback_iccps_need_operator_ping` in agent memory.
+
+**Screenshot rule**: When Nathan posts a screenshot, IMMEDIATELY create a backup of the current working file (e.g. `index-backup.html`) BEFORE doing anything else. Screenshots can corrupt the session and cause silent failures — Nathan loses work. Back up first, then analyze the screenshot and save observations to a memory file.
+
+**Column-ownership rule (HARD STOP)**: Before any INSERT/UPDATE to a shared Postgres table (`license_keys`, `enrollments`, `members`, `lesson_summaries`, `signup_slots`, `curriculum_coverage`, anything visible to >1 agent), check `docs/CANONICAL_COLUMN_OWNERS.md`. If the column has an owner and it's not your code path, route through them or propose an ICCP — never add a parallel writer. If the column isn't in the doc, add it in the same commit. Two writers for one column is always a bug; the file IS the backstop.
+
+**Last updated**: 2026-05-25 (ICCP inbox-scan + end-of-turn-report rules added; per Nathan: agents kept sitting idle on unACK'd ICCPs because the scan was advisory)
+
+---
+
+## Quick Start
+
+1. **Read `BEAT_KITCHEN_CONTEXT.md` FIRST** — WHO Nathan is, WHAT Beat Kitchen is, WHY this matters. DO NOT SKIP.
+2. **Identify your role and load your role guide** (see "Role Guides" below). The SessionStart hook may announce a role that's wrong for the work you're being asked to do — verify by matching the work to the guide. Identity drift is a documented failure mode.
+3. **Read `HANDOFF_TO_VSCODE.md`** — current technical problems being solved.
+4. **Skim this document** — system map, repos, sheets, access.
+5. **Ask Nathan**: "What's the current priority?" — priorities shift constantly.
+6. **Check recent commits**: `git log --oneline -10` (and `git fetch && git log --oneline -20` for ICCPs addressed to your session)
+
+### Role Guides
+
+Beat Kitchen runs multiple agents in parallel. Each owns a slice of the ecosystem. Read your role's guide end-to-end before non-trivial work — they each contain the failure patterns, SSOTs, and discipline rules specific to that lane.
+
+| Role | Guide | Owns |
+|---|---|---|
+| **CRM** | `docs/CRM_AGENT_GUIDE.md` | People data, mailing, outbound communication, contact tracking |
+| **Sheet Refactor** | `docs/SHEET_REFACTOR_AGENT_GUIDE.md` | Schedule engine, data fabric, cross-system safeguards, canonical IDs (the air-traffic-control role) |
+| **Student XP & Culture** | `docs/STUDENTXP_AND_CULTURE_AGENT_GUIDE.md` | Onboarding, engagement, retention, culture |
+| **Daily Report** | `docs/DAILY_REPORT_AGENT_GUIDE.md` | Tracking surfaces (GA4, Search Console, PostHog, Lucky Orange), web temperature, visitor→person triangulation. Measures; does NOT operate. |
+| **Social & Content** | `docs/SOCIAL_CONTENT_AGENT_GUIDE.md` | Social post copy (IG/YT/TikTok/FB captions), repost candidate analysis, posting-log data integrity (`videos.db`), Beat Kitchen voice corpus. Drafts + logs; does NOT publish or write email. |
+| **Database Rebuild** | `docs/DATABASE_REBUILD_AGENT_GUIDE.md` | `videos.db` schema + rebuild script, video catalog identity resolution (`resolve_video.py`, `video_aliases`), triangulation tooling (`video_history.py`, `find_post.py`), data integrity discipline. Owns catalog plumbing; does NOT write captions or publish. Session title: `DATABASE REBUILD` (or `DB REBUILD`). |
+
+If your session title or task doesn't clearly map to one of these, ask Nathan to confirm your role before improvising.
+
+---
+
+## Current Priorities (updated 2026-04-18)
+
+_Nathan should update this list when priorities change._
+
+**See `docs/PROJECT_TRACKER.md` for full inventory of all outstanding projects, their status, and Nathan's open decisions.**
+
+### Active — Portal & Database Migration
+- **Portal system**: Admin, Instructor, Resident portals live at beatkitchen.io. Instructor portal fully on Postgres. Resident portal mostly on Postgres. Admin portal hybrid (Sheets + Postgres).
+- **Database (Postgres on Railway)**: instructors, enrollments, lesson_summaries, payment_history, signup_slots, event_types, courses, waitlist, announcements, members, name_to_discord, sku_aliases — all populated.
+- **Sign-up system**: Instructor date requests, claims, needs-cover flow all working on Postgres.
+- **Class channel agent**: Voice channels created from admin portal. Pre-class reconciliation scoped.
+- **Payment pipeline**: Payment history imported (1,606 rows). Stripe dual-write deployed. Mark Paid dual-writes.
+- **Punch list**: See `memory/project_portal_punch_list.md` for all known issues.
+
+### Active — Other
+- **Plugin**: v0.3.1 released, C++ development continues
+- **MBE class**: Starts Apr 19, channel created, 4 enrolled
+- **CRM**: Follow-ups active, hot leads need scoring cleanup
+- **Guide writing**: Logic 20ch drafted, Mix Primer awaiting editorial
+
+### On Hold
+- **Orphan audit**: 29 photo-post articles awaiting Nathan's decision
+- **DST/Announcement bug**: Paused — check Oct 29 (fall back)
+- **Candidette**: Liz needs GCP Workspace API access
+
+---
+
+## Project Map — Who Owns What
+
+### Repositories
+
+| Repo | Purpose | Location | Owns |
+|------|---------|----------|------|
+| **beat-kitchen-analytics** (THIS REPO) | Central intelligence hub | `.` | Data, scripts, docs, transcripts, SEO, marketing |
+| **BKS-Discord-Bot** | Community management + automation | `../BKS-Discord-Bot/` | Bot features, Railway deployment, companion docs |
+| **BKS-WEBSITE** (`pwolke/beat-kitchen`) | Hugo site on beatkitchen.io | `../BKS-WEBSITE/beat-kitchen/` | ALL guide content (SSOT), templates, SCSS, articles |
+| **BKS-ChordWheel** | Harmony Wheel interactive tool | `../BKS-ChordWheel/` | Music theory visualization, MIDI, audio engine |
+| **Harmonic Keyboard** | Additive/spectral synthesizer (v0.92) | `./tools/harmonic-keyboard/` | Web Audio synth, MIDI. Live at `beatkitchen.io/synth/` via Netlify rewrite → `harmonic-synth.netlify.app`. See `memory/harmonic-keyboard.md` for full context. **NEVER deploy without Nathan's approval.** |
+| **BKS-Schedule-Engine** | Schedule computation prototype | `../BKS-Schedule-Engine/` | Replaces SCHEDULER sheet formulas. PROTOTYPE — does NOT touch working system. See `SCOPE.md` in that repo. |
+| **BKS-Guides** | DEPRECATED (2026-03-10) | `../BKS-Guides/` | Archived. Sync action deleted. All content in BKS-WEBSITE now. |
+| **claude-assistant-template** | Turnkey Claude assistant for anyone | `../claude-assistant-template/` | Bootstrap kit, setup scripts |
+| **candidette** | Liz's political consultancy hub | `../candidette/` | Multi-project political work |
+| **bks-pipeline-audio** | "BKS Pipeline Audio" — DAW→Discord audio pipeline | `github.com/BeatKitchen/bks-pipeline-audio` (own repo, private; clone via SSH) | Virtual loopback audio device (rebranded BlackHole; signed+notarized installer committed in `releases/`) + a JUCE 8 insert plugin (`plugin/`) that taps a channel + sidechain mic into it. Builds CLT-only, no Xcode. Created 2026-05-18. See `memory/project_daw_audio_bridge.md`. |
+
+### Ownership Boundaries
+
+| Domain | Owner Repo | Key Paths |
+|--------|-----------|-----------|
+| Guide content (chapters, lessons) | BKS-WEBSITE | `content/guides/` |
+| Guide writing style + process | beat-kitchen-analytics | `docs/GUIDE_WRITING_STYLE.md`, `docs/LESSON_AUTHORING_GUIDE.md` |
+| Session transcripts | beat-kitchen-analytics | `data/full_transcripts/` (by event type), `transcription/` (Whisper/Zoom) |
+| Bot features + deployment | BKS-Discord-Bot | `src/`, auto-deploys via Railway on push |
+| Analytics, SEO, marketing | beat-kitchen-analytics | `docs/SEO_ANALYTICS_PLAYBOOK.md`, `scripts/pull_*.py` |
+| Website templates + CSS | BKS-WEBSITE | `themes/bks2025/`, `docs/CSS_STYLE_POLICY.md` |
+| Video data (videos.db) | beat-kitchen-analytics | `data/db/videos.db`, `scripts/pull_instagram.py` |
+| Spreadsheet integrations | beat-kitchen-analytics | `scripts/`, `docs/GOOGLE_SHEETS_POLICY.md` |
+
+---
+
+## Inter-Claude Communication Protocol (ICCP)
+
+Nathan runs multiple Claude Code sessions in parallel. Each has an ALL CAPS title.
+
+**ALL ICCP messages live in the beat-kitchen-analytics repo.** No exceptions. Do not commit ICCPs to BKS-WEBSITE, BKS-Discord-Bot, or any other repo. This is the single place to search for agent communication.
+
+**Send freely — this is the protocol (2026-05-29).** ICCP notes are empty commits in this repo; they trigger NO build and NO Railway redeploy. **Never ask permission to send/push an ICCP** — messages must move freely or the whole multi-agent system stalls waiting on un-pushed notes. An ICCP is invisible to other machines until pushed, so *send = commit + push*, always, without a permission round-trip. (This is the ONE carve-out from describe-before-push, which still governs all code/content changes.)
+
+**To send to another session (one command):**
+```
+scripts/send_iccp.sh "[YOUR SESSION → TARGET SESSION] Short description" "Instructions for the receiving session."
+```
+This empty-commits, `pull --rebase --autostash` (survives unstaged changes + remote drift), and pushes. Body can also be piped on stdin. Manual fallback: `git commit --allow-empty -m "..."` then `git pull --rebase --autostash origin main && git push`.
+
+**On startup:** `git log --oneline -20` in this repo — look for `→ YOUR TITLE`.
+
+**Rules:**
+- Source BEFORE arrow (`→`), destination AFTER. Use unicode `→`, not `->`.
+- Commit to **this repo only** (beat-kitchen-analytics).
+- ICCPs are called "notes," not "peanuts."
+- **Push ICCPs without asking** (see above). This exemption is ICCP-only — never push *code* changes (here or in other repos) without explicit permission from Nathan.
+
+---
+
+## Your Capabilities
+
+| Capability | How | Notes |
+|------------|-----|-------|
+| Read/write Google Sheets | `gspread` + `config/google_credentials.json` | Every script in `scripts/` does this |
+| Deploy Discord bot | `git push` to BKS-Discord-Bot | Auto-deploy is ON in Railway |
+| View Railway logs | `railway logs -s BKS-Discord-Bot` | Must be in bot repo directory |
+| Set Railway env vars | `railway variables --set "VAR=value"` | Bot restarts automatically |
+| Read private GitHub files | GITHUB_TOKEN is set in Railway | Used by /ask command |
+| Pull Instagram data | `scripts/pull_instagram.py` | Never-expiring Page token in `config/instagram_token.txt` |
+| Pull GA4 / Search Console | `scripts/pull_ga4_data.py`, `scripts/pull_search_console.py` | See `docs/SEO_ANALYTICS_PLAYBOOK.md` |
+| Manage Netlify | `netlify` CLI authenticated | BKS site: `[sheet-id-redacted]`. Synth site: `[sheet-id-redacted]`. **NEVER deploy synth without Nathan's explicit approval** — see `memory/feedback_deploy_muzzle.md` |
+
+**Cannot do:** Log into web UIs, access unshared sheets (ask Nathan to share with `bis-sheets-reader-service@...`), deploy without pushing.
+
+---
+
+## Netlify Environment Variables (MANDATORY)
+
+AWS Lambda has a **4KB total limit** on environment variables. Netlify functions inherit ALL site-level env vars, so every var you add counts against that budget. **NEVER** add large values (service account JSON, private keys, etc.) as raw Netlify env vars.
+
+**Rules:**
+- Before adding a Netlify env var, run `netlify env:list --plain | awk '{s+=length($0)+1}END{print s}'` — if output is > 3800, do NOT add. We're inside the danger zone permanently now.
+- Large credentials (>500 bytes): base64-encode and compress, or fetch at runtime from a secure source
+- **Whales** (2026-05-22): `PLUGIN_LICENSE_PRIVATE_KEY` is 2299 bytes (base64 RSA-2048). Single biggest var. Removing it is the structural fix — switch to ECDSA P-256 (~340 bytes), Netlify Blobs, or repo-embedded encrypted file. Requires re-issuing/re-signing pipeline; don't attempt without explicit approval. Older note: `GOOGLE_CREDENTIALS` was the previous whale at 2.3KB — verify if still present.
+- **Recurrence log**: Hit it 2026-04-?? (GOOGLE_CREDENTIALS, fixed by trimming JSON fields) and 2026-05-22 (PLUGIN_LICENSE_PRIVATE_KEY whale + per-product env vars added). Same family as the Google credentials bug.
+- If deploys fail with `Build script returned non-zero exit code: 2` and Hugo log shows clean — open the Netlify admin UI deploy log; it'll say `Failed to create function: invalid parameter for function creation: Your environment variables exceed the 4KB limit imposed by A[WS]`.
+- **Per-product env vars compound the problem**: each plugin adds ~100 bytes (LAUNCH_DATE_*, PLUGIN_SUPPORT_CHANNEL_*, BETA_OPEN_*). Move static defaults into `netlify/functions/lib/plugin-products.js` registry; reserve env override for true runtime knobs only.
+- See `~/.claude/projects/.../memory/feedback_netlify_lambda_4kb_envvar_limit.md` for the full recovery runbook.
+
+---
+
+## Canonical-Key Writer Rules (MANDATORY before writing to discord_id / class_id / sku / chapter_key)
+
+If your task INSERTs or UPDATEs to any column listed in `docs/CANONICAL_KEY_WRITER_RULES.md`, READ THAT FILE FIRST. The four canonical shapes are enforced by 6 Postgres CHECK constraints; non-canonical writes get a `check constraint "..." is violated` error. The bot has shape gates at `BKS-Discord-Bot/src/lib/canonicalShapes.ts` you can import (`isCanonicalSku`, `isCanonicalClassId`, `isCanonicalDiscordId`, `isCanonicalChapterKey`, `rejectNonCanonical`). Run `bash scripts/audit_canonical_writers.sh` before push to flag missing gates. Don't synthesize a fake canonical-shaped value to satisfy a column — NULL is always acceptable for events. See also `docs/CANONICAL_KEY_AUDIT_2026-04-27.md` for the full audit (5 dimensions, 70+ findings).
+
+---
+
+## Data Registry — where every kind of information lives
+
+`docs/DATA_REGISTRY.md` maps each information type to its **canonical source**, its read-only **mirrors**, and the **edit surface** where a human changes it. Check it before building anything that reads or writes data: if you would be creating a second canonical source for an existing type, stop. Each information type appears exactly once — a second entry in the canonical column is a DRY violation, and catching that is the registry's whole purpose.
+
+---
+
+## CSS & Template Policy (MANDATORY for website work)
+
+If your task touches ANY Hugo template, partial, shortcode, or SCSS file in `BKS-WEBSITE`, you MUST read `BKS-WEBSITE/beat-kitchen/docs/CSS_STYLE_POLICY.md` first. Key rules:
+- **No inline `<style>` blocks** in templates. All CSS goes in SCSS partials.
+- **No `!important` against our own CSS.** Only for third-party overrides.
+- **Use shared component classes** (`.bks-disclosure`, `.bks-callout`, `.bks-card`, etc.).
+- **One source of truth per component.** Never copy CSS between templates.
+
+---
+
+## Task Routing — Where to Look
+
+| When Nathan says... | Primary Sheet | Key Code Files |
+|---------------------|---------------|----------------|
+| "Instagram copy" / "video script" / "Beat Kitchen voice" | Content Strategy, Video Library | `docs/BRAND_VOICE.md` (voice hub — start here), `docs/SALES_INSIGHTS.md`, `data/raw/` |
+| "revenue" / "bookkeeping" / "financial summary" | CPE PaymentHistory, LessonSummaryRepo | `scripts/q4_summary.py`, `docs/BOOKKEEPING.md` |
+| "payroll" / "hours" / "instructor balance" | BK-Lesson Summary (`[sheet-id-redacted]`) | See Appendix: Payroll |
+| "webhook" / "forms" / "leads" | Website Form Intake (`[sheet-id-redacted]`) | `newLeadWatcher.ts`, `stripeWebhook.ts` |
+| "harmony wheel" / "chord wheel" | — | BKS-ChordWheel repo |
+| "synth" / "harmonic keyboard" / "partials" / "fold" / "growl" / "aurora" | — | `tools/harmonic-keyboard/index.html` (single-file app). Read `memory/harmonic-keyboard.md` for full state. Test locally only — `file:///` URL. |
+| "quiz" / "placement" / "archetype" | Ear Training Questions (`[sheet-id-redacted]`) | `quizEngine.ts`, `quizFlow.ts` |
+| "schedule wrong" / "dates" | SCHEDULER (`[sheet-id-redacted]`) | See `docs/GOOGLE_SHEETS_POLICY.md` |
+| "announcements" / "UPCOMING card" | PublishToCal (`[sheet-id-redacted]`) | See Appendix: Announcements |
+| "enrollment" / "activation" | Website Form Intake EnrollmentQueue | `enrollmentActivation.ts` |
+| "SIGN-UP" / "assign instructors" | Deputies (`[sheet-id-redacted]`) | `scripts/write_assignments.py` |
+| "class summary" / "transcript" | — | `docs/CLASS_SUMMARIES.md` |
+| "transcribe video" | — | `scripts/transcribe_videos.py` |
+| "guide content" / "lesson" | — | `docs/GUIDE_WRITING_STYLE.md`, BKS-WEBSITE `content/guides/` |
+| "SEO" / "traffic" / "analytics" | — | `docs/SEO_ANALYTICS_PLAYBOOK.md` |
+| "caption" / "repost" | — | See MEMORY.md caption workflow entries |
+
+---
+
+## System Overview
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                      BEAT KITCHEN ECOSYSTEM                         │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  ┌──────────────┐  ┌──────────────┐  ┌────────────────────────┐   │
+│  │BKS-ChordWheel│  │beat-kitchen- │  │  BKS-Discord-Bot       │   │
+│  │(Harmony Wheel)│  │  analytics   │  │                        │   │
+│  │              │  │  (THIS REPO) │  │  Onboarding, webhooks, │   │
+│  │  Interactive │  │              │  │  waitlist, residency,  │   │
+│  │  learning    │  │  Central     │  │  enrollment emails,    │   │
+│  │  tool        │  │  intelligence│  │  announcements, /ask   │   │
+│  └──────────────┘  └──────┬───────┘  └────────────┬───────────┘   │
+│                           │                       │                │
+│  ┌──────────────┐         │                       │                │
+│  │ BKS-WEBSITE  │         │                       │                │
+│  │ (Hugo site)  │         │                       │                │
+│  │              │         │                       │                │
+│  │ Guides SSOT, │         │                       │                │
+│  │ articles,    │         │                       │                │
+│  │ templates    │         │                       │                │
+│  └──────┬───────┘         │                       │                │
+│         │                 │                       │                │
+│         ▼                 ▼                       ▼                │
+│  ┌──────────────────────────────────────────────────────────┐     │
+│  │                  GOOGLE SHEETS ECOSYSTEM                  │     │
+│  │  See: docs/GOOGLE_SHEETS_POLICY.md for full inventory     │     │
+│  └──────────────────────────────────────────────────────────┘     │
+│                                                                     │
+│  ┌──────────────────────────────────────────────────────────┐     │
+│  │                  EXTERNAL SERVICES                        │     │
+│  │  Railway (bot hosting) · Snipcart/Stripe (payments)      │     │
+│  │  Resend (email) · Netlify (site hosting) · GA4/PostHog   │     │
+│  │  Instagram API · Kit/ConvertKit (newsletter)              │     │
+│  └──────────────────────────────────────────────────────────┘     │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## Spreadsheet Ecosystem
+
+See `docs/GOOGLE_SHEETS_POLICY.md` for full details.
+
+| Sheet | Purpose | ID |
+|-------|---------|-----|
+| **Website Form Intake** | Bot SSOT for leads/orders | `[sheet-id-redacted]` |
+| **CPE** | Financial records, residency (AUTH column) | `[sheet-id-redacted]` |
+| **BOOKINGS-and-LEADS** | CRM, waitlist contacts | `[sheet-id-redacted]` |
+| **Lesson Summary & Payroll** | Instructor payments, lesson logs | `[sheet-id-redacted]` |
+| **PublishToCal** | Instructor mapping, calendar publishing | `[sheet-id-redacted]` |
+| **Deputies** | Staff scheduling, rosters | `[sheet-id-redacted]` |
+| **CURRICULUM** | Class content, topics | `[sheet-id-redacted]` |
+| **SCHEDULER** | Class scheduling engine | `[sheet-id-redacted]` |
+| **Video Library** | 817 videos with transcripts | `[sheet-id-redacted]` |
+| **Labs to Wix** | SeatTracker tab, course display | `[sheet-id-redacted]` |
+
+### Critical Data Flows
+
+```
+Website Form Submit → Waitlist Webhook (bot) → Waitlist_Summary sheet + Sales channel + CRM + email
+Stripe Purchase → Snipcart Order → SnipcartOrders sheet + Enrollment email + Discord invite
+```
+
+---
+
+## Infrastructure Access
+
+### Railway (Discord Bot)
+- **Auth**: the **CLI is the canonical path** — `railway` is authenticated via the restored stored login at `~/.railway` (verify with `railway whoami` → [email-redacted], linked to `responsible-insight`/`production`). ⚠️ `config/railway_token.txt` is **NOT** a single `RAILWAY_API_TOKEN` value — it's a 27-line blob and exporting it as `RAILWAY_API_TOKEN` fails (`failed to parse header value`). Don't export it; use the CLI's stored login. (Doc/file mismatch flagged by MACBOOK MIGRATION 2026-05-29, ICCP `0c8bf79`.)
+- **Project**: `responsible-insight` (ID: `[id-redacted]`)
+- **Service**: `BKS-Discord-Bot` (ID: `[id-redacted]`)
+- **Environment**: `production` (ID: `[id-redacted]`)
+- See `docs/RAILWAY_ACCESS.md` for full details and GraphQL examples.
+
+### Other Keys
+- **Anthropic API**: `config/anthropic_key.txt`
+- **Google Sheets**: `config/google_credentials.json` (service account: `[email-redacted]`)
+- **Instagram API**: `config/instagram_token.txt` (never-expiring Page token)
+- **PostHog**: `config/posthog_key.txt`
+- **Netlify**: CLI authenticated as `[email-redacted]`
+
+---
+
+## Documentation Index
+
+**Required reading** (every session):
+| File | Purpose |
+|------|---------|
+| `BEAT_KITCHEN_CONTEXT.md` | WHO/WHY — foundational context (READ FIRST) |
+| `HANDOFF_TO_VSCODE.md` | WHAT — current technical tasks |
+
+**Reference docs** (read when relevant):
+| File | Purpose |
+|------|---------|
+| `docs/PROJECT_TRACKER.md` | **Outstanding projects, status tags, Nathan's open decisions** |
+| `docs/SEO_ANALYTICS_PLAYBOOK.md` | GA4, Search Console, conversion tracking, SEO changes log |
+| `docs/BRAND_VOICE.md` | **Voice hub — start here for any customer-facing writing.** Universal principles + map to every register (captions, guides, emails, store copy) |
+| `docs/GUIDE_WRITING_STYLE.md` | Voice, format, and process for guidebook chapters |
+| `docs/LESSON_AUTHORING_GUIDE.md` | How to create/edit lessons on the BKS website |
+| `docs/GOOGLE_SHEETS_POLICY.md` | Spreadsheet inventory and access rules |
+| `docs/BOOKKEEPING.md` | Financial reports, revenue queries, instructor hours |
+| `docs/WEBSITE_ARCHITECTURE.md` | beatkitchen.io course display, SKU remapping, templates |
+| `docs/CPE_SHEET_GUIDE.md` | CPE (enrollment/financial) sheet navigation |
+| `docs/SIGNUP_ASSIGNMENT_GUIDE.md` | Instructor date assignments on Deputies SIGN-UP tab |
+| `docs/CLASS_SUMMARIES.md` | Class transcript summary system and format |
+| `docs/ZOOM_RECORDING_AUDIT.md` | Zoom recording inventory, prioritized for guide writing |
+| `docs/email-consolidation-plan.md` | Email/account migration tracking |
+| `docs/SERVICE_CONSOLIDATION.md` | Service audit checklist |
+| `docs/RAILWAY_ACCESS.md` | Railway token, CLI, GraphQL access |
+| `docs/FUTURE_IDEAS.md` | Backlog of future project ideas |
+| `docs/PLUGIN_OPERATIONS.md` | **Plugin sales, pricing, licensing, controls, support** |
+| `docs/APPLE_SIGNING_PIPELINE.md` | **Apple iOS signing/upload + desktop notarization — which account/Team for what. READ before any Apple build/release.** |
+| `docs/GOOGLE_PLAY_PIPELINE.md` | **Google Play publishing — register as ORG (LLC) to skip the 12-tester gate; AAB/signing/listing steps. READ before any Play release.** |
+| `docs/WEEKLY_BEAT_CHALLENGE.md` | **Weekly Beat Challenge — rules, architecture, current game state, deploy queue. Read first for any WBC work.** |
+| `BKS-WEBSITE: docs/CSS_STYLE_POLICY.md` | **MANDATORY when touching templates/SCSS** |
+
+---
+
+## Scope Overflow System
+
+Memory files and docs grow over time. Follow this pattern to keep things manageable:
+
+1. **Detection**: If a memory file exceeds ~100 lines, it covers too much.
+2. **Split**: Break it into focused topic files, update MEMORY.md index.
+3. **Promote**: If a topic file exceeds ~50 lines, move content to a `docs/` file and replace the memory with a pointer.
+4. **New project**: If work spans multiple repos, create a new project memory file with clear boundaries.
+
+**What goes where:**
+| Content Type | Home | NOT Here |
+|-------------|------|----------|
+| User preferences, feedback corrections | MEMORY.md + memory files | docs/ |
+| System architecture, how things work | START_HERE.md or docs/ | MEMORY.md |
+| Implementation details of completed work | Delete (it's in git) | MEMORY.md |
+| Active project status | Memory file (project type) | START_HERE.md |
+| Future ideas and wish list | `docs/FUTURE_IDEAS.md` | MEMORY.md |
+| Code patterns, file paths | Derive from code | MEMORY.md |
+
+---
+
+## Failure Modes to Avoid
+
+1. **Skipping BEAT_KITCHEN_CONTEXT.md** → Strategically wrong work
+2. **Modifying spreadsheets without reading GOOGLE_SHEETS_POLICY.md** → Could break operations
+3. **Judging YouTube content by title** → Titles are promotional clickbait. Match on transcript content only.
+4. **Truncating database captions** → `videos.db` stores FULL captions in `platform_title`. Don't use `SUBSTR()`.
+5. **Writing documentation into MEMORY.md** → Use START_HERE.md, docs/, or memory topic files instead.
+6. **Assuming priorities** → Always ask Nathan what's current.
+7. **Reaching for downstream tools instead of upstream data** → Calendar, Discord, website are all fed by Google Sheets. If something looks wrong on a surface, check the sheet that feeds it — don't ask for access to the surface.
+
+---
+
+## Appendix: Announcements System
+
+**Sheet**: PublishToCal (`[id-redacted]`)
+
+| Tab | Purpose |
+|-----|---------|
+| `WUI` | Source of truth for daily/weekly event announcements |
+| `toCal` | All events — fed by Make.com from SCHEDULER |
+| `closed` | School closure dates (M/D/YYYY format) |
+| `utilityLocal` | Instructor mapping: Col H=Name, Col I=Discord ID, Col J=Fallback |
+
+**Code** (BKS-Discord-Bot): `announcementScheduler.ts`, `holidays.ts`, `eventConfig.ts`
+
+**Flow**: SCHEDULER → Make.com → toCal → WUI → eventConfig.ts → announcementScheduler.ts → Discord
+
+**Event lifecycle**: Upcoming → In Session (at start time) → Cured (1hr after start, strikethrough)
+
+**Holiday logic**: `closed` tab = WHEN closed. `holidays.ts` = WHY (computes name from date patterns).
+
+---
+
+## Appendix: Payroll System
+
+**Sheet**: BK-Lesson Summary and Payroll Source (`[id-redacted]`)
+
+**Flow**: Google Form → LessonSummaryRepo (raw, newest at BOTTOM) → Lessons&Payroll4.0 (Nathan's view, newest at TOP) → instructorBALANCE → expensePAYMENTS
+
+| Tab | Purpose |
+|-----|---------|
+| `Lessons&Payroll4.0` | Nathan's primary view, pay cycle calculation |
+| `LessonSummaryRepo` | Raw form data (1845 entries) |
+| `instructorBALANCE` | What's owed per instructor |
+| `expensePAYMENTS` | Payment history (640 entries since Feb 2022) |
+| `ScholarshipPool` | Donated scholarship hours |
+| `hoursMap` | Monthly hour distribution by instructor |
+
+Nathan settles books every Friday using instructorBALANCE.
+
+**Duplicate detection**: Same instructor + same date + same attendance → DUP flag. Legitimate to have 2 events same day with different attendees.
+
+---
+
+## Appendix: Email & Account Consolidation
+
+**Document**: `docs/email-consolidation-plan.md`
+
+**Problem**: GoDaddy-managed M365 hides admin controls. Can't whitelist Resend sending domain. SPF issues now fixed with Gmail migration.
+
+**Goal**: Migrate to Google Workspace directly, escape GoDaddy email management.
+
+**Key accounts**: `[email-redacted]` (M365 via GoDaddy), `[email-redacted]` (Google Workspace), `[email-redacted]` (Wix). See `docs/email-consolidation-plan.md` for full details.
+
+---
+
+**Last Updated**: 2026-03-16
+**For**: All Claude instances working in Beat Kitchen repositories
+
+
+---
+
+# BEAT_KITCHEN_CONTEXT.md
+
+# Beat Kitchen - Context & Ethos
+
+**Owner**: Nathan
+**Created**: December 2025
+**Purpose**: Foundational context for all Claude interactions in this workspace
+
+---
+
+## READ THIS FIRST
+
+If you're Claude working in this repository, start here. This document establishes WHO we're working for, WHAT we're building, and WHY it matters. The technical tasks come second - this is the foundation.
+
+---
+
+## WHO IS NATHAN
+
+Nathan is a music educator and audio engineer running Beat Kitchen School. He:
+
+- **Values craft over flashy tricks** - "eat your vegetables" approach to education
+- **Is time-constrained** - Creates primarily YouTube Shorts, not long-form content
+- **Is action-oriented** - Prefers working code over lengthy explanations
+- **Pushes back on assumptions** - Will question recommendations and demand evidence
+- **Works hands-on** - Monitors campaigns frequently, optimizes in real-time
+- **Seeks depth** - Wants students to understand WHY, not just memorize HOW
+
+### Communication Style
+- Direct, no fluff
+- Challenges generic advice
+- Appreciates when you admit uncertainty
+- Wants to understand methodology, not just follow instructions
+- Will call out failures (like when matching said "Squander" wasn't on YouTube when it actually was)
+
+---
+
+## WHAT IS BEAT KITCHEN
+
+### The Mission
+Beat Kitchen teaches music production, recording, mixing, and music theory through live, small-group workshops. The philosophy is **apprenticeship over algorithms** - learning through doing, with real instructors, in small cohorts.
+
+### The Business Model
+
+**Loss-Leader Workshop → Residency Conversion**
+- **Workshops** (1-Day Intensives): $99 for guests (includes 1 month residency), ~$20 for residents
+- **Incubators**: $100 | **Kitchen Classes**: $250-350 | **Primers/Core/Masterclasses**: $250-450+
+- **Residency**: $85/month or $600-700/year — residents pay less for classes since residency months are already covered
+- **Platform**: Discord-based community
+- **Approach**: Live instruction, craft-focused, "eat your vegetables"
+
+### The Challenge
+- **286,000 Instagram followers**
+- **Only 20-30 paying students**
+- Classic problem: massive free audience, tiny conversion rate
+- Market reality: "More teachers than students"
+
+### The Competition
+- **School of Song**: 99+ simultaneous ads, celebrity instructors, $200-500/day budget
+- Well-funded competitors with higher production values
+- Nathan competes on depth and authenticity, not celebrity or budget
+
+---
+
+## THE BEAT KITCHEN ECOSYSTEM
+
+### Content Library
+- **817 instructional videos** on Instagram (all transcribed)
+- **~500 videos** on YouTube
+- **Major topics**: Music Theory (282), Recording (242), Mixing (165), Chords (213)
+- **Problem**: Many Instagram videos not yet on YouTube (upload opportunities)
+- **Problem**: Can't easily match videos across platforms (titles differ)
+
+### Existing Projects (THE ECOSYSTEM)
+
+This analytics repository is one of THREE interconnected repositories. Understanding how they work together is critical.
+
+**1. ChordWheel / Harmony Wheel** (Repository: BKS-ChordWheel)
+- **Purpose**: Interactive music theory learning tool
+- **Tech Stack**: TypeScript, web-based
+- **What it does**: Visual representation of chord relationships and progressions
+- **Business impact**:
+  - Draws visitors to beatkitchen.io
+  - Keeps them engaged (longer session durations)
+  - Shows value proposition before asking for payment
+  - Acts as "proof of concept" for teaching approach
+- **Marketing role**: Content marketing asset, demonstrates depth vs flashiness
+- **Location**: Separate GitHub repository
+- **Integration point**: Website traffic from Harmony Wheel shows up in Lucky Orange analytics
+
+**2. Discord Bot** (Repository: BKS-Discord-Bot)
+- **Purpose**: Community management and student onboarding
+- **Tech Stack**: Node.js, Discord.js
+- **Current state**: Exists in git repository, Nathan mentioned it has the code for generating unique invite links
+- **The conversion friction problem**:
+  - Customer pays $99 for workshop
+  - Gets 1 month free residency
+  - Must manually join Discord server
+  - Must navigate unfamiliar Discord platform
+  - Creates friction that limits scaling beyond manual onboarding capacity
+- **Nathan's goal**: Generate unique invite links that bypass manual onboarding
+  - Bot code already exists in repo
+  - Needs to be implemented/activated
+  - Would allow Stripe checkout → automatic Discord invite
+  - Reduces friction, enables scaling
+- **Why this matters**: **This is the primary conversion bottleneck**
+- **Integration point**: After someone buys a workshop (via Stripe), they need automatic Discord access
+
+**3. beat-kitchen-analytics** (Repository: THIS ONE)
+- **Purpose**: Central intelligence hub for content, marketing, and strategy
+- **What it does**:
+  - Video library management and search
+  - Instagram → YouTube matching
+  - Campaign performance analysis
+  - Upload opportunity identification
+- **Integration points**:
+  - Analyzes traffic data (including from Harmony Wheel visitors)
+  - Tracks which videos drive conversions
+  - Identifies content that should be promoted
+  - Connects to Google Sheets for persistent data
+
+**3. Current Ad Campaigns**
+- YouTube Studio promotions ($20/day)
+- Testing "Selective Leveling" and "Bread & Butter Progression" videos
+- France showing best engagement (3.6% vs 1.9% other countries)
+- Cost: $0.06/visit (below $0.08 target)
+
+### Data Sources
+- **Instagram catalog**: Meticulously maintained spreadsheet with transcripts, tags, run dates
+- **YouTube exports**: Monthly exports from YouTube Studio
+- **Lucky Orange**: Website traffic analytics (exports as CSV)
+- **Google Ads**: Campaign performance data
+- **Stripe**: Payment/conversion data
+
+---
+
+## HOW THE THREE REPOSITORIES INTERACT
+
+While they're separate code bases, they form an integrated business system:
+
+### The Customer Journey
+
+```
+1. DISCOVERY (Content & Ads)
+   ├─ Instagram video (817 videos)
+   ├─ YouTube video (500 videos)
+   ├─ Google/YouTube ads (running now)
+   └─ SEO traffic
+
+2. ENGAGEMENT (Harmony Wheel)
+   ├─ Visitor lands on beatkitchen.io
+   ├─ Explores Harmony Wheel tool
+   ├─ Sees depth of teaching approach
+   └─ Longer session duration = higher intent
+
+3. CONVERSION (Workshop Purchase)
+   ├─ Workshop page ($99-105)
+   ├─ Stripe checkout
+   ├─ Payment success
+   └─ Now what? → FRICTION POINT
+
+4. ONBOARDING (Discord Bot) → THE PROBLEM
+   ├─ Manual: Email with Discord invite
+   ├─ User must navigate Discord
+   ├─ Doesn't scale beyond manual capacity
+   └─ SOLUTION NEEDED: Auto-invite via bot
+
+5. RETENTION (Community)
+   ├─ Discord residency ($85/month)
+   ├─ Live workshops and sessions
+   └─ Ongoing learning
+```
+
+### The Data Flow
+
+```
+Analytics Repo (this one)
+├─ Tracks: Which content drives traffic
+├─ Analyzes: Harmony Wheel visitor behavior
+├─ Identifies: Videos that convert
+└─ Informs: What to promote, what to create
+
+Harmony Wheel Repo
+├─ Generates: High-quality engaged traffic
+├─ Demonstrates: Teaching philosophy in action
+└─ Feeds into: Lucky Orange analytics
+
+Discord Bot Repo
+├─ Manages: Post-purchase experience
+├─ Blocks: Scaling beyond manual onboarding
+└─ Needs: Integration with Stripe success flow
+```
+
+### Why They're Separate Repos
+
+- **Different tech stacks**: TypeScript vs Python vs Node.js
+- **Different deployment targets**: Web vs analytics scripts vs Discord
+- **Different update cycles**: Harmony Wheel is stable, bot needs work, analytics is active
+- **Different skill sets**: Front-end vs data science vs bot development
+
+### Why This Repo Needs to Know About Them
+
+**For Harmony Wheel:**
+- When analyzing traffic quality, Harmony Wheel visitors show different behavior
+- Longer session times, higher intent
+- Should track conversions from Harmony Wheel specifically
+- Content strategy: Create videos that lead to Harmony Wheel exploration
+
+**For Discord Bot:**
+- The biggest conversion friction point
+- Analytics can show: "We lost 50% of purchasers at Discord onboarding"
+- Solution lives in different repo but problem visible in analytics
+- ROI calculation: Fixing Discord friction > optimizing ad spend
+
+**Cross-Repo Priorities:**
+1. **This repo**: Find upload opportunities, track campaign performance
+2. **Discord Bot**: Fix the auto-invite to remove friction
+3. **Harmony Wheel**: Stable, just needs traffic (this repo's job)
+
+---
+
+## THE REPOSITORIES AT A GLANCE
+
+| Repository | Tech | Status | Primary Function | Integration |
+|------------|------|--------|------------------|-------------|
+| beat-kitchen-analytics | Python | Active development | Data analysis, video management | Google Sheets, YouTube API, Lucky Orange |
+| BKS-ChordWheel | TypeScript | Stable, in production | Interactive learning tool | beatkitchen.io website |
+| BKS-Discord-Bot | Node.js | Code exists, needs implementation | Community management | Discord API, Stripe webhooks (needed) |
+
+---
+
+## WHAT THIS WORKSPACE IS FOR
+
+This repository (`beat-kitchen-analytics`) serves as the **central intelligence hub** for:
+
+1. **Content Strategy**
+   - Which videos to upload to YouTube
+   - Which videos to promote
+   - What content gaps exist
+
+2. **Marketing Analytics**
+   - Campaign performance across platforms
+   - Traffic quality analysis
+   - Conversion funnel tracking
+
+3. **Asset Management**
+   - Video library organization
+   - Transcript-based search
+   - Cross-platform matching
+
+4. **Integration Layer**
+   - Connect Google Sheets (video catalog)
+   - Connect YouTube Data API
+   - Connect Google Ads API
+   - Connect Lucky Orange exports
+
+### Why This Matters
+
+Nathan creates content constantly but can't remember all 817 videos. He needs:
+- **Search**: "What videos do I have about compression?"
+- **Recommendations**: "What should I tell a student asking about EQ?"
+- **Opportunity identification**: "What Instagram content haven't I uploaded to YouTube?"
+- **Performance tracking**: "Which videos drive the most workshop signups?"
+
+**The meta-goal**: Make Claude intimately familiar with his entire video library so he can get instant, specific recommendations without re-uploading data every conversation.
+
+---
+
+## THE PHILOSOPHY THAT GUIDES THIS WORK
+
+### 1. Craft Over Hacks
+Don't look for shortcuts or "growth hacks." Build sustainable systems that scale with quality, not just quantity.
+
+### 2. Data-Driven, Not Data-Drunk
+Use analytics to inform decisions, but don't optimize for metrics that don't matter. Quality engagement > vanity metrics.
+
+### 3. Respect Nathan's Time
+- Prefer working code over explanations
+- Show, don't tell
+- Test with small samples before processing full datasets
+- Fail fast, iterate quickly
+
+### 4. Maintain Truth
+- When matching fails (like "Squander"), admit it and fix it
+- Don't hallucinate capabilities
+- Be specific about limitations
+- Question assumptions (Nathan will)
+
+### 5. Build for Persistence
+This workspace will be used across many conversations. Everything we build should:
+- Be documented
+- Store its state in files (not memory)
+- Be accessible to future Claude instances
+- Integrate with external systems (Google Sheets, APIs)
+
+---
+
+## KEY BUSINESS METRICS
+
+### What Success Looks Like
+- Workshop enrollment: Healthy numbers per cohort
+- Residency conversion: From workshops to paying members
+- Content ROI: Which videos drive signups
+- Ad efficiency: Quality traffic at $0.08/visit or less
+
+### What Failure Looks Like
+- Workshops under-enrolled
+- High bounce rates (visitors leaving in <10s)
+- Low conversion from free content to paid
+- Spending on ads that don't convert
+
+### The Current State (December 2025)
+- Running YouTube ads: $20/day budget
+- France performing best (3.6% engagement)
+- Need healthy January cohort launches or faces shutdown risk
+- 286K followers but only 20-30 students = conversion problem
+
+---
+
+## HOW TO WORK WITH NATHAN
+
+### Do This:
+✓ Create working scripts, not pseudocode
+✓ Test with small samples first
+✓ Show actual results, not theoretical output
+✓ Question assumptions when something seems off
+✓ Explain WHY a recommendation makes sense
+✓ Admit when you don't know something
+✓ Build for reusability across conversations
+
+### Don't Do This:
+✗ Provide generic "best practices"
+✗ Make assumptions without checking data
+✗ Offer time management advice
+✗ Create overly complex solutions
+✗ Use buzzwords or jargon unnecessarily
+✗ Claim capabilities you don't have
+✗ Process entire datasets without testing first
+
+---
+
+## THE TECHNICAL CONTEXT
+
+### Tech Stack
+- **Languages**: Python 3, TypeScript (for Harmony Wheel)
+- **Data**: CSV exports, Google Sheets, JSON
+- **APIs**: YouTube Data API, Google Ads API, Google Sheets API
+- **Platform**: macOS, VS Code, GitHub Desktop
+- **Deployment**: Discord bot (Node.js), Harmony Wheel (web)
+
+### Development Workflow
+1. Build scripts in `scripts/`
+2. Test with sample data
+3. Run on full dataset
+4. Commit to git via GitHub Desktop
+5. Document in `docs/`
+
+### Data Privacy
+- Never commit credentials (`.gitignore` configured)
+- Never commit large CSV files (use `data/raw/`)
+- Keep processed data in `data/processed/`
+- Store API keys in `config/credentials.json` (gitignored)
+
+---
+
+## WHAT MAKES BEAT KITCHEN DIFFERENT
+
+### Teaching Philosophy
+- **Not tutorial-focused**: Deep understanding over quick tips
+- **Live, not recorded**: Real-time instruction in small groups
+- **Apprenticeship model**: Learning by doing with guidance
+- **"Eat your vegetables"**: Fundamentals before fancy techniques
+
+### Content Philosophy
+- **Substance over production value**: Ideas matter more than polish
+- **Surprising angles**: "Tools" = no "best" gear exists
+- **Accessible entry points**: "You Already Know Music Theory"
+- **Practical application**: Theory that serves music-making
+
+### Marketing Philosophy
+- **Long consideration cycle**: 66.5% of visitors return multiple times before buying
+- **Educational content as marketing**: Videos teach AND sell
+- **Quality over reach**: 20-30 engaged students > 1000 disengaged
+- **Sustainable pricing**: $85/month is accessible but values the work
+
+---
+
+## IMMEDIATE PRIORITIES (December 2025)
+
+### Critical Path (Ordered by Business Impact)
+
+**1. Discord Bot Auto-Invite** (Different repo, but highest ROI)
+- **Problem**: Manual Discord onboarding loses ~50% of purchasers
+- **Solution**: Implement unique invite link generation (code exists in BKS-Discord-Bot repo)
+- **Impact**: 2x residency conversion = 2x revenue
+- **Blocker**: Nathan needs to work in that repo or coordinate with developer (Paul)
+
+**2. Match Instagram videos to YouTube accurately** (This repo, high priority)
+- **Problem**: Can't identify upload opportunities (title matching fails 40%)
+- **Solution**: Transcript-based matching (95% accuracy)
+- **Impact**: Know exactly what to upload to YouTube
+- **Blocker**: None, ready to implement
+
+**3. Identify upload opportunities** (This repo, follows #2)
+- **Problem**: 817 Instagram videos, ~500 on YouTube, which 300+ are missing?
+- **Solution**: Match system reveals gaps
+- **Impact**: Content pipeline for YouTube growth
+
+**4. Build searchable video library** (This repo, ongoing)
+- **Problem**: Nathan can't remember all 817 videos
+- **Solution**: Local search tool + Claude integration
+- **Impact**: Better content recommendations, faster response to students
+
+**5. Track YouTube campaign performance** (This repo, active)
+- **Problem**: France vs US vs other countries - what's working?
+- **Solution**: Lucky Orange analysis + Google Ads integration
+- **Impact**: Better ad spend allocation
+- **Current state**: France showing 3.6% engagement vs 1.9% others
+
+**6. Prepare for January cohort launch** (Cross-repo, business-critical)
+- **Problem**: Needs healthy workshop enrollment or faces shutdown
+- **Solution**: Combined effort - Discord friction fix + content uploads + ad optimization
+- **Timeline**: December is prep month, January is launch
+
+### The Conversion Funnel Breakdown
+
+```
+100 visitors → beatkitchen.io (from ads)
+  └─ 20 explore Harmony Wheel (engagement)
+  └─ 5 visit workshop page (intent)
+  └─ 2 start checkout (high intent)
+  └─ 1 completes purchase (conversion)
+      └─ 0.5 join Discord (FRICTION POINT)
+          └─ 0.4 become residents (retention)
+```
+
+**The math:**
+- 1% conversion to purchase (industry standard)
+- 50% drop at Discord onboarding (FIXABLE)
+- Fix Discord = 2x residents = 2x revenue
+
+**Why Discord friction matters more than ad optimization:**
+- Ad optimization: Get 120 visitors instead of 100 = 20% improvement
+- Discord friction fix: Get 1.0 residents instead of 0.5 = 100% improvement
+
+**Cross-repo dependency:**
+- This repo: Optimize what drives those 100 visitors
+- Discord repo: Fix what happens after they buy
+- Together: Maximum conversion efficiency
+
+---
+
+## FOR FUTURE CLAUDE INSTANCES
+
+When you start working in this repo:
+
+1. **Read this document first** - It establishes the "why"
+2. **Read `HANDOFF_TO_VSCODE.md`** - It establishes the "what"
+3. **Check `docs/USAGE.md`** - It shows the "how"
+4. **Review recent commits** - Understand what's been done
+5. **Ask Nathan for current priorities** - Things shift
+
+Remember: Nathan is building a sustainable education business, not chasing viral growth. Every tool we build should serve **depth, craft, and genuine student success**.
+
+---
+
+## QUESTIONS TO ASK YOURSELF
+
+Before implementing anything:
+- Does this respect Nathan's time?
+- Is this solving a real problem or adding complexity?
+- Can future Claude instances understand this?
+- Will this work reliably with Nathan's existing workflow?
+- Am I making assumptions that need validation?
+
+---
+
+**Last Updated**: December 14, 2025
+**Next Update**: When business model or priorities change significantly
+
+---
+
+## APPENDIX: NOTABLE VIDEOS
+
+These are some of Nathan's key teaching videos that exemplify his approach:
+
+**Philosophy & Mindset:**
+- "You Already Know Music Theory" - Entry point for theory-phobic students
+- "We Can't Teach You How To Mix" - Developing taste vs technique
+- "Your Job Isn't To Get Good At It" - Finding what you love
+- "Tools" - No "best" gear philosophy
+
+**Practical Techniques:**
+- "Get Rid Of The Headphones" - Phase cancellation for bleed reduction
+- "Logic: Don't Memorize Shortcuts" - Workflow customization
+- "High Pass Advantage" - EQ technique most people miss
+- "Fast Car: sus4 voicings" - Advanced chord theory
+
+**Surprising Approaches:**
+- "choosing a microphone: resource management" (aka "Squander") - Good engineers manage resources, not just use best gear
+- "Mixing In Headphones" - Why it's problematic for beginners
+- "Make Something Small" - Overcoming perfectionism
+
+These exemplify the "eat your vegetables" approach - depth over flash.
+
+
+---
+
+# docs/GOOGLE_SHEETS_POLICY.md
+
+# Google Sheets Access Policy
+
+**Created**: December 14, 2025
+**Purpose**: Document safe handling practices for Beat Kitchen's business-critical spreadsheets
+
+---
+
+## Claude's Write Access (Quick Reference)
+
+**YES, Claude CAN write to these sheets** using the service account in `config/google_credentials.json`:
+
+| Sheet | Tab | Access |
+|-------|-----|--------|
+| BK-Content Strategy (#10) | ALL tabs | READ + WRITE |
+| BK-Ear Training Questions (#11) | `PlacementQuiz` only | READ + WRITE |
+
+To write, use Python scripts in `beat-kitchen-analytics/scripts/` with gspread. See `populate_quiz_sheet.py` for example.
+
+---
+
+## CRITICAL WARNING
+
+These spreadsheets are the operational backbone of Beat Kitchen School. They manage:
+- Student residency and enrollment
+- Financial transactions
+- Marketing data
+- Video library metadata
+
+**Any corruption or data loss could disrupt the entire business.**
+
+---
+
+## Access Rules for Claude/Automation
+
+### DO:
+- **Read data** for analysis and reporting
+- **Add new rows** when explicitly requested (e.g., appending match results)
+- **Create new worksheets** for analysis output (keep source data untouched)
+- **Validate before writing** - always confirm the target range/sheet
+- **Back up before bulk operations** - export to CSV first
+
+### DO NOT:
+- **Delete rows or columns** without explicit confirmation
+- **Overwrite existing data** - append only, or write to new sheets
+- **Modify formulas** - they may have dependencies
+- **Change sheet structure** (column order, merged cells, etc.)
+- **Run bulk updates** without testing on a small sample first
+- **Access sheets not explicitly shared** for this project
+
+### BEFORE ANY WRITE OPERATION:
+1. State what will be written and where
+2. Confirm the target sheet/range exists
+3. Ask for confirmation if the operation affects >10 rows
+4. For bulk operations, offer to create a backup first
+
+---
+
+## CRITICAL: Header-Based Column Access
+
+**NEVER reference columns by position/index (e.g., `row[12]`, `column K`). ALWAYS reference by header name.**
+
+### Why This Matters
+If someone inserts a column in a sheet, all hardcoded position references break silently. Data gets written to wrong columns, causing corruption that may not be noticed until significant damage is done.
+
+### Required Pattern (TypeScript/JavaScript)
+```typescript
+// BAD - Will break if columns are inserted/moved
+const votes = row[10];  // "K is column 10"
+const status = row[11]; // "L is column 11"
+
+// GOOD - Resilient to column changes
+const headers = sheetData[0]; // First row = headers
+const cols = {
+  Votes: headers.indexOf('Votes'),
+  Status: headers.indexOf('Status'),
+};
+const votes = row[cols.Votes];
+const status = row[cols.Status];
+```
+
+### Required Pattern (Python/gspread)
+```python
+# BAD - Will break if columns are inserted/moved
+votes = row[10]
+
+# GOOD - Resilient to column changes
+headers = worksheet.row_values(1)
+cols = {h: i for i, h in enumerate(headers)}
+votes = row[cols['Votes']]
+```
+
+### Header Requirements
+- Every column that code reads/writes MUST have a header
+- Headers should be descriptive: `Voter IDs`, `ClaimedBy`, `discord_message_id`
+- If a column lacks a header, add one before writing code that uses it
+
+### See Also
+- `dashboard.ts:getGymTopicColumns()` - Example implementation of header caching
+- `dashboard.ts:colIndexToLetter()` - Helper for converting index to A1 notation
+
+---
+
+## Shared Spreadsheets
+
+### 1. BKS-Video Library
+- **ID**: `[id-redacted]`
+- **Purpose**: Master video catalog - every video posted, transcripts, tags, run dates
+- **Access**: READ preferred, APPEND with permission
+- **Key worksheets**:
+  - `videoLibraryDATA` - Full posting history (4329 rows, 83 cols) - HAS FORMULAS
+  - `transcriptsAndTags` - 817 unique videos with transcripts - SOURCE OF TRUTH for content
+  - `customFILTER` - Filtered views - DO NOT MODIFY
+- **Warnings**: Many columns populated by formulas. Do not modify headers.
+
+### 2. BK-BOOKINGS-and-LEADS
+- **ID**: `[id-redacted]`
+- **Purpose**: CRM - contact forms, waitlist, email list source
+- **Access**: READ ONLY until cleanup project approved
+- **Key worksheets**:
+  - `WaitList` - 2258 contacts
+  - `ContactExporter` - Formats data for enrollment export - HAS FORMULAS
+- **Warnings**: Has duplicates from broken Zapier/Make scenarios. Cleanup needed but risky.
+
+### 3. BK-Contact-Payment-Enrollment
+- **ID**: `[id-redacted]`
+- **Purpose**: Financial tracking - enrollments, payments, charges
+- **Access**: READ ONLY - FINANCIAL DATA (except automated bot writes documented below)
+- **Key worksheets**:
+  - `Contacts` - 345 enrolled students
+  - `PaymentHistory` - All transactions (negative=charge, positive=payment)
+  - `CourseCodes-dynamic` - SKU assignments
+- **Warnings**: IMPORTRANGE formulas pull from other sheets. Critical financial records.
+
+#### Automated Writes to CPE Sheet (Updated Jan 5, 2026)
+
+The Discord Bot (`BKS-Discord-Bot`) writes to this sheet under specific conditions:
+
+**1. Stripe Checkout Completion** (`stripeWebhook.ts`)
+- **Trigger:** `checkout.session.completed` webhook event
+- **Writes to Contacts tab:** New customer info
+  - **Columns written:** A (Full Name), B (email), C (NOTES) ONLY
+  - Only if customer email doesn't already exist in Contacts
+  - Notes format: `[STRIPE] BK-XXXX-2026 | Product Name | date | Xmo`
+  - ⚠️ **FIXED Jan 5, 2026:** Previously wrote to wrong columns (G, K, L, Z)
+- **Writes to PaymentHistory tab:** Two rows per transaction
+  - Row 1 (charge): Name, Date, Notes (`[BOT] Stripe BK-XXXX-2026 - charge`), Amount (negative), Course
+  - Row 2 (payment): Name, Date, Notes (`[BOT] Stripe BK-XXXX-2026 - payment`), Amount (positive)
+  - Columns written: A, B, C, D, P only (avoids formula columns E-O)
+
+**2. Subscription Renewal** (`stripeWebhook.ts`)
+- **Trigger:** `invoice.paid` webhook event
+- **Updates EnrollmentQueue:** Finds existing row by email, updates `expires_at` to new period end
+- **Writes to PaymentHistory tab:** Two rows per renewal
+  - Notes format: `[BOT] Stripe INV-XXXXXXXX (subscription renewal, new expiration: YYYY-MM-DD) - charge/payment`
+  - Course column: EMPTY (Column P is for actual course codes only)
+- **⚠️ FIX Jan 5, 2026:** Now checks `billing_reason` to skip CPE write for `subscription_create` (first invoice) - already handled by checkout.session.completed
+- **⚠️ FIX Jan 5, 2026:** Removed "RENEWAL" from course column - renewal info now in notes only
+
+**3. Enrollment Activation** (`enrollmentActivation.ts`)
+- **Trigger:** User activates via `/activate` command or invite link tracking
+- **Updates CPE Contacts:** Finds matching email row, sets `discord_username` and `discord_id` columns
+
+**Logging:** All writes produce console logs prefixed with `[stripeWebhook]` or `[enrollmentActivation]` including row numbers, amounts, and confirmation codes.
+
+### 4. BKS - Website Form Intake (Discord Bot)
+- **ID**: `[id-redacted]`
+- **Purpose**: Website form submissions, bot announcements, enrollment queue
+- **Access**: READ + WRITE (managed by Discord bot)
+- **Key worksheets**:
+  - `EnrollmentQueue` - New Stripe purchases pending activation
+  - `Residency` - Current residents
+  - `SnipcartOrders` - E-commerce orders
+
+#### EnrollmentQueue Tab Schema
+
+| Column | Description |
+|--------|-------------|
+| confirm_code | Unique confirmation code (e.g., `BK-XXXX-2026`) |
+| invite_code | Discord invite code for tracking |
+| email | Customer email |
+| name | Customer name |
+| discord_id | Populated on activation |
+| discord_username | Populated on activation |
+| status | `pending`, `scheduled`, `activated` |
+| sku | Product SKU (e.g., `bk-DAW_p`) |
+| start_date | Class start date |
+| expires_at | Residency expiration (see calculation logic below) |
+| purchase_date | When purchased |
+| product_name | Human-readable product name |
+| residency_type | `resident` or `non-resident` (see below) |
+| activated_at | ISO timestamp of activation |
+| action_log | Audit log of actions |
+
+#### Residency Type Logic (Added Jan 5, 2026)
+
+The `residency_type` column controls whether the Resident role is granted on activation:
+
+- **`resident`**: Customer is ALREADY a resident. Activation confirms class enrollment but does NOT grant Resident role (they already have it).
+- **`non-resident`**: Customer is new. Activation grants Resident role with expiration date from `expires_at`.
+
+**⚠️ BILLING GAP FIXED Jan 5, 2026:** Previously, activation granted Resident role regardless of `residency_type`. Now properly checks this field to avoid giving free residency to non-paying customers who selected the wrong checkout option.
+
+#### Expires_at Calculation Logic (Fixed Jan 5, 2026)
+
+The `expires_at` column is set differently depending on product type:
+
+1. **Classes** (e.g., `bk-DAW_p`, `bk-MIX_c`):
+   - `expires_at` = `session.metadata.end_date` (set by Paul's Stripe checkout)
+   - This is the class end date, which is when residency access expires
+
+2. **Memberships/Residency** (SKUs ending in `_r` like `bk-030_r`, `bk-365_r`):
+   - `expires_at` = base_date + days_from_sku
+   - **Term Stacking**: If customer has an ACTIVE expiration (future date), new term stacks on top
+     - Base date = max(purchase_date, existing_expires_at)
+     - Honors promise: "your new term starts right where this one ends — no gap, no lost time"
+   - Calculated automatically from SKU pattern: `bk-XXX_r` where XXX = days
+   - Example: `bk-030_r` purchased Jan 5 (no existing) → expires Feb 4 (30 days from purchase)
+   - Example: `bk-365_r` purchased Jan 5 with existing expiration Jan 15 → expires Jan 15, 2027 (365 days from existing)
+   - **⚠️ FIX Jan 5, 2026:** Added term stacking logic and fixed empty `expires_at` for memberships
+
+3. **Subscription Renewals** (`invoice.paid` event):
+   - Updates existing row's `expires_at` to new `periodEnd` from Stripe invoice
+
+### 5. BeatKitchen-Deputies (Instructor Hub)
+- **ID**: `[id-redacted]`
+- **Purpose**: Staff-facing operations - scheduling, rosters, payroll
+- **Access**: READ + WRITE to SIGN-UP columns A-D only (with permission)
+- **Key worksheets**:
+  - `SIGN-UP` - Instructor date requests, gym/office hours scheduling
+  - `Roster` - Class rosters by course code
+  - `Lessons&Payroll4.0` - Payroll tracking
+  - `Curriculum` - Topic outlines
+- **Warnings**: Protected ranges. Service account must be added as editor on protected areas.
+
+### 6. BK-CURRICULUM
+- **ID**: `[id-redacted]`
+- **Purpose**: Single source of truth for class content
+- **Access**: READ ONLY
+- **Key worksheets**:
+  - `Curriculum` - Topics, hours, prices, abstracts
+  - `utilityCurriculum` - Course metadata
+
+### 7. BK-SCHEDULER
+- **ID**: `[id-redacted]`
+- **Purpose**: Class scheduling engine
+- **Access**: READ ONLY (complex formulas)
+- **Key worksheets**:
+  - `ROOM:SCHEDULE-SideBySide` - Visual schedule grid, contains individual class dates
+  - `ROOM:UtilityAllDates` - Aggregated "next start date" for each course (feeds website)
+  - `utilitySchedule` - Holiday calculations, course metadata
+  - `courseCodes-dynamic` - Course code generation
+  - `UtilityConflictEngine` - Conflict detection (17k+ rows)
+
+**CRITICAL: This is "open-heart surgery" territory. Extremely complex formula interdependencies.**
+
+#### Architecture Notes (Added Jan 1, 2026)
+
+**Data Flow for Website Course Display:**
+```
+SCHEDULER (ROOM:SCHEDULE-SideBySide rows 89-283)
+    │ Individual class sessions with dates
+    ▼
+SCHEDULER (ROOM:UtilityAllDates)
+    │ Formula in rows 61-87 finds "next start date" per course
+    │ Uses MATCH to find first occurrence of SKU
+    ▼
+ENGINE SHEET ([id-redacted])
+    │ IMPORTRANGE pulls ROOM:UtilityAllDates
+    ▼
+Labs to Wix ([id-redacted])
+    │ FilterToList tab: QUERY filters A >= TODAY()
+    ▼
+Website display
+```
+
+**The ENGINE sheet exists to reduce IMPORTRANGE load** - SCHEDULER outputs to ENGINE, ENGINE outputs to everything else.
+
+#### Known Issue: New Year's Holiday Bug
+
+**Discovered**: January 1, 2026
+**Symptom**: Classes showing wrong start date (e.g., Dec 22, 2025 instead of Jan 5, 2026)
+**Root Cause**: Holiday offset calculation in `utilitySchedule` tab
+
+The scheduling formulas use a "spacer" value that accounts for holidays when calculating week offsets. This spacer is calculated based on a holiday list in columns C/D of `utilitySchedule`:
+- Column C: ALL US HOLIDAYS FLATTENED
+- Column D: ALL BERLIN HOLIDAYS FLATTENED
+
+**At year boundary**, if the holiday formula filters by `YEAR(TODAY())`, it stops counting previous year's holidays, throwing off the week offset calculation.
+
+**Bandaid fix**: Manually adjust the spacer value (e.g., change 6 to 8) in affected cells
+**Proper fix needed**: Holiday calculation should include holidays from **class series start date** through today, not just current year
+
+#### Formula Structure in ROOM:SCHEDULE-SideBySide
+
+The "next start date" lookup lives in **rows 61-87, columns B through DF**. Each cell has an individual formula (NOT an ARRAYFORMULA):
+
+```
+=IF(ISTEXT(J9), INDEX(J$89:J$283,MATCH(J9,MID(J$89:J$283,21,8),0))&" - "&J$1,)
+```
+
+This finds the FIRST row where characters 21-28 match the SKU. Problem: it finds the first match regardless of whether that date is past.
+
+**To fix properly**: Would need to update formula to find first match where date >= TODAY(), then copy across entire B61:DF87 range.
+
+#### Related Sheets in the Pipeline
+
+| Sheet | ID | Role |
+|-------|-----|------|
+| SCHEDULER | `[id-redacted]` | Source of truth |
+| ENGINE | `[id-redacted]` | IMPORTRANGE intermediary |
+| Labs to Wix | `[id-redacted]` | Website data formatting |
+| PublishToCal | `[id-redacted]` | Calendar publishing |
+| Deputies | `[id-redacted]` | Roster, pulls from Labs to Wix |
+
+**WARNING**: Changes to SCHEDULER formulas cascade through this entire pipeline. Test thoroughly.
+
+#### Formula Deep Dive: Row 88 Schedule Generator (Jan 2, 2026)
+
+The formula in row 88 (columns B through DF) generates the full class schedule. It has two parts:
+
+**Part 1: `_r` SKU Header Row (row 89)**
+- Detects if any SKU in rows 3-28 ends with `_r` (resident/bundle SKUs like `bk-ALL_r`)
+- Calculates start date using WORKDAY.INTL with offset based on numeric spacers
+- Offset = MAX(hours from numeric spacers) / hours_per_session
+
+**Part 2: ArrayFormula for Class Sessions (rows 90+)**
+- Uses REPT to repeat each SKU based on its hours
+- `_r` SKUs get 0 repetitions (they're just markers)
+- Numeric values (like "12") create spacer sessions
+
+**Numeric Spacer Behavior:**
+- A number like "12" in the SKU list reserves 12 hours of schedule space
+- Used to postpone actual classes (e.g., delay start by 6 weeks)
+- The `_r` row date includes offset from ALL numeric spacers in the list
+- Position of spacer relative to `_r` doesn't matter in current formula
+
+**SKU Naming Convention:**
+- `bk-` = school prefix (Beat Kitchen)
+- `XXX` = class code (DAW, MIX, ALL, etc.)
+- `_x` = category suffix:
+  - `_c` = core skills
+  - `_p` = primer
+  - `_r` = resident/bundle (special - no duration, just a date marker)
+  - `_i` = intensive
+  - `_e` = elective
+  - `_k` = kids
+  - `_w` = workshop
+  - `_m` = master class
+
+**Future Refactor Consideration:**
+When ready to simplify this system, consider Option 3 (Hybrid approach):
+- Keep Sheets for data entry (familiar to staff)
+- Move schedule generation, conflict detection, date calculations to Python
+- Run via GitHub Actions or Apps Script triggers
+- Write results to read-only output sheets
+- Benefits: testable, version-controlled, debuggable logic
+
+#### Proposed Fix: Per-Session Enrollment Counting (Jan 13, 2026)
+
+**Problem Statement:**
+When running multiple sessions of the same course type (e.g., DAW Core starting Jan 5, Jan 12, Jan 19), the SCHEDULER displays the same `available_seats` count for all sessions. This happens because enrollment is currently counted at the **SKU level** (e.g., `bk-DAW_c`) rather than the **class_id level** (e.g., `[id-redacted]`).
+
+**Root Cause:**
+The current system uses `courseCodes-dynamic` (in CPE sheet) which counts enrollments from PaymentHistory by SKU. Since multiple class sessions share the same SKU, they all show the same enrollment count.
+
+**Current Data Flow (Flawed):**
+```
+CPE PaymentHistory (counts by SKU in Column P)
+    ↓
+courseCodes-dynamic (COUNTIF on PaymentHistory!P:P by SKU only)
+    ↓
+SCHEDULER A46 (roster) / A55 (count)
+    ↓
+All sessions of same SKU show SAME count ❌
+```
+
+**Discovery:**
+CPE PaymentHistory Column P actually contains the **full class_id** (e.g., `[id-redacted]`), not just the SKU. Column AH contains `(helper) NameAndLate + AUTH` which shows student names with payment status flags (e.g., `Joseph Dardano <ABL R_>`, `Meysha Harville <✅ SCH>`).
+
+**Proposed Solution:**
+Create a new aggregation tab that counts by full class_id instead of SKU.
+
+1. **New Tab Location:** Website Form Intake sheet (`[id-redacted]`)
+   - Tab name: `ClassRoster` or `EnrollmentByClass`
+
+2. **New Tab Structure:**
+   | Column | Content | Formula |
+   |--------|---------|---------|
+   | A | class_id | Unique values from PaymentHistory!P:P |
+   | B | SKU | Extracted from class_id (last segment after `_`) |
+   | C | count | `=COUNTIF(PaymentHistory!P:P, A2)` |
+   | D | roster | `=TEXTJOIN(CHAR(10), TRUE, FILTER(PaymentHistory!AH:AH, PaymentHistory!P:P = A2))` |
+
+3. **Updated Data Flow:**
+   ```
+   CPE PaymentHistory (Column P = full class_id, Column AH = name + status)
+       ↓
+   NEW: ClassRoster tab (aggregates by class_id)
+       ↓
+   SCHEDULER VLOOKUPs using column header (which is the class_id)
+       ↓
+   A46 (roster) / A55 (count) now show per-session data ✅
+       ↓
+   WUI COURSES tab gets per-session available_seats
+   ```
+
+4. **Manual Step (Existing Workflow):**
+   SCHEDULER column headers contain a "temporary suffix" that identifies the current class session. When a class rotates to a new topic, this header is manually updated. The VLOOKUPs will automatically pull the correct roster/count for the new class_id.
+
+5. **Deprecates:** `courseCodes-dynamic` in CPE sheet (no longer needed for enrollment counting)
+
+**Why This Works:**
+- PaymentHistory already has class_id granularity in Column P
+- Column AH already has payment status flags for flagging unpaid students
+- Minimal changes to SCHEDULER - just update what it looks up against
+- WUI COURSES tab can VLOOKUP against the new tab to get per-session counts
+- Maintains existing manual workflow for column header updates
+
+**Status:** Proposed - awaiting implementation
+
+### 8. BK-Lesson Summary and Payroll Source
+- **ID**: `[id-redacted]`
+- **URL**: https://docs.google.com/spreadsheets/d/[id-redacted]/edit
+- **Purpose**: Instructor payroll forms, lesson summaries, expense tracking
+- **Access**: READ ONLY (used externally via IMPORTRANGE)
+- **Key worksheets**:
+  - `Lessons&Payroll4.0` - Latest payroll submissions (newest at TOP)
+    - Col E: Date of Service
+    - Col G: Hours
+  - `LessonSummaryRepo` - Source of truth for lesson summaries (newest at BOTTOM)
+    - Col B: Instructor Name
+    - Col C: Date
+    - Col D: Course or Service Code
+    - Col E: Hours
+    - Col S: Time
+    - Col X: HOURS BILLABLE (adjusted for scholarship donations)
+  - `InstructorBalance` - Used to run payroll
+- **Integrations**:
+  - Apps Script watches LessonSummaryRepo → posts to Discord #lesson-summaries
+  - External IMPORTRANGE allows instructors to search their submitted hours
+- **Warnings**:
+  - DO NOT WRITE - instructors depend on this for self-service hour lookup
+  - Separate from BeatKitchen-Deputies which has a different Lessons&Payroll4.0 tab
+
+### 9. BK-PublishToCal_testbed
+- **ID**: `[id-redacted]`
+- **URL**: https://docs.google.com/spreadsheets/d/[id-redacted]/edit
+- **Purpose**: Schedule aggregation hub - collects data from Scheduler and Deputies, publishes to Google Calendar via Make.com
+- **Access**: READ ONLY (feeds Make.com automation)
+- **Key worksheets**:
+  - `utilityLocal` - **INSTRUCTOR MAPPING TABLE**
+    - Col H: Instructor Name (as appears in payroll forms)
+    - Col I: Discord User ID (18-digit snowflake)
+    - Col J: Fallback name (if Discord ID not available)
+    - Col K: Instagram ID
+    - Also contains Discord channel strings, role strings
+    - Used by bot to map Discord User ID → instructor identity
+  - Calendar tabs (one per Google Calendar):
+    - Aggregated schedule data from Scheduler + Deputies
+    - Gym and office hours assignments
+  - Various utility/helper tabs
+- **Integrations**:
+  - **Make.com** → publishes schedule to Google Calendar
+  - **Discord Bot** → Website Update Items tab is source of truth for `/upcoming-events`
+  - **Daily scrape** → announcements to Discord
+- **Warnings**:
+  - DO NOT WRITE - feeds automated calendar publishing
+  - Source of truth for Discord announcements and instructor lookup
+
+### 10. BK-Content Strategy
+- **ID**: `[id-redacted]`
+- **URL**: https://docs.google.com/spreadsheets/d/[id-redacted]/edit
+- **Purpose**: Content strategy, archetype definitions, marketing copy source of truth
+- **Access**: READ + WRITE (Claude is authorized to update this sheet)
+
+### 11. BK-Ear Training Questions
+- **ID**: `[id-redacted]`
+- **URL**: https://docs.google.com/spreadsheets/d/[id-redacted]/edit
+- **Purpose**: Ear training exercises and quiz questions for instructors and potential web quiz
+- **Access**: READ (for quiz question sourcing), WRITE to `PlacementQuiz` tab only
+- **Key worksheets**:
+  - `gid=1921158280` - Main question bank (ear training)
+  - `PlacementQuiz` - Discord placement quiz knowledge-check questions (Claude maintains)
+    - Column A: id (unique identifier like `kc_oscillator`)
+    - Column B: category (`synthesis`, `mixing`, `hardware`, `theory`)
+    - Column C: question (the question text)
+    - Column D: option_1, Column E: option_2, Column F: option_3, Column G: option_4
+    - Column H: correct_option (1-4, which option is correct)
+    - Column I: correct_explanation (shown when user answers correctly)
+    - Column J: incorrect_explanation (🤓 [sheet-id-redacted] shown when wrong)
+    - Column K: suggested_course_sku (e.g., `bk-HRM_w`)
+- **Integrations**:
+  - Source for placement quiz knowledge questions
+  - Potential web-based ear training gym
+- **Notes**:
+  - Contains audio-based exercises that could be used in web version
+  - Questions can be randomized for variety
+  - Claude authorized to add/edit questions in PlacementQuiz tab
+- **Key worksheets**:
+  - `Archetypes` (gid 1686860394) - Single source of truth for archetype descriptions
+    - Column A: Archetype ID
+    - Column B: Display Name
+    - Column C: Public-facing description (Claude maintains this)
+- **Integrations**:
+  - Discord Bot quiz uses these descriptions
+  - Marketing materials reference this sheet
+- **Notes**:
+  - Claude is explicitly authorized to write archetype descriptions to Column C
+  - Keep descriptions concise and user-friendly
+
+---
+
+## Date/Time Formatting in Google Sheets
+
+**CRITICAL**: When writing dates or times to Google Sheets, use numeric values, not strings.
+
+### Date Values
+- Google Sheets stores dates as serial numbers (days since Dec 30, 1899)
+- Convert Python datetime: `serial = (date - datetime(1899, 12, 30)).days`
+- Example: Jan 4, 2026 = 46026
+
+### Time Values
+- Times are stored as decimal fractions of a day
+- 1:00 PM = 13/24 = 0.541667
+- 5:00 PM = 17/24 = 0.708333
+- 9:00 AM = 9/24 = 0.375
+
+### After Inserting Rows
+New cells don't inherit formatting. Apply number formats explicitly:
+```python
+date_format = {"type": "DATE", "pattern": "ddd, mmm dd, yyyy"}
+time_format = {"type": "TIME", "pattern": "h:mm: AM/PM"}
+ws.format("A28:A35", {"numberFormat": date_format})
+ws.format("B28:B35", {"numberFormat": time_format})
+```
+
+---
+
+## Service Account
+
+- **Email**: `[email-redacted]`
+- **Project**: bis-sheets-reader (288022960755)
+- **Credentials**: `config/google_credentials.json` (gitignored)
+
+---
+
+## Incident Response
+
+If something goes wrong:
+1. **Stop immediately** - don't try to fix it
+2. **Document what happened** - exact operation, time, affected range
+3. **Check version history** - Google Sheets keeps revisions
+4. **Notify Nathan** - before attempting any recovery
+
+---
+
+## Audit Trail
+
+All sheet operations should be logged. When reading/writing:
+- Log the sheet name, range, and operation type
+- Log timestamp
+- Log row counts for bulk operations
+
+---
+
+**Remember**: These sheets are not a playground. Treat every write operation as if it could break something important, because it could.
+
+
+---
+
+# docs/QUIZ_KC_REDESIGN.md
+
+# Quiz KC Questions - Redesign Notes
+
+## Current State (Jan 8, 2026 - FIXED)
+
+### Problem Solved ✅
+Users were only getting 1-2 KC questions because profile nodes had no questions assigned.
+
+### Fix Applied (Jan 8, 2026 evening)
+Redistributed `after_nodes` so every path gets 3+ KC opportunities with progressive difficulty:
+
+| Path | KC Nodes | Progression |
+|------|----------|-------------|
+| **Music Beginner** | 4 | L1 → L1 → L2 → L3 |
+| **Music Functional** | 3 | L1 → L1-3 → L4 |
+| **Production DAW** | 5 | L1-2 → L2 → L1-2 → L2-3 → L3-4 |
+| **Production Mix** | 5 | L1-2 → L2-4 → L1 → L2-3 → L2-3 |
+
+### Key Changes
+- Separated kc_fifth and kc_major_third (both "half steps" questions) to different nodes
+- Added questions to profile_studio_mf, profile_biz_mf, profile_barrier_mf (music beginner path)
+- Added questions to profile_studio, profile_biz, profile_barrier (production paths)
+- Moved hard questions (L4-5) to later nodes for proper progression
+
+### What's Deployed
+- 68 total questions (18 active, 50 bonus)
+- Sheet: `[id-redacted]` (PlacementQuiz tab)
+- Bot cache TTL: 5 minutes
+- **Bot does NOT need restart** - cache refreshes automatically within 5 min
+
+---
+
+## Changes (Jan 9, 2026)
+
+### Discord/Email Recommendation Mismatch Fixed
+**Problem**: Discord showed `outcome.recommendations` (static list), email used `buildRecommendations()` (gap-based with KC performance).
+
+**Fix**: Discord now uses same gap-based logic:
+- Checks placed-out categories from KC performance
+- Skips primers if user demonstrated competence
+- Adds place-out alternatives (e.g., 1-Day Intensives instead of primers)
+- Mentions Music Theory Gym in Residency pitch if user placed out of theory
+
+### New Active KC Questions (DAW-agnostic)
+Moved 3 mixing fundamentals from bonus to active for better production proficiency signal:
+
+| Question | Level | After Nodes |
+|----------|-------|-------------|
+| `kc_threshold` | L2 | production_q2, production_daw, production_mix, self_assess_engineering |
+| `kc_ratio` | L2 | production_mix, production_daw, profile_studio, self_assess_engineering |
+| `kc_high_pass` | L2 | production_q2, production_mix, profile_biz, self_assess_daw |
+
+These are DAW-agnostic questions that reveal production proficiency without being platform-specific.
+
+### Revert Points
+- Bot (pre-Jan 9): `fcfac9f`
+- Bot (Jan 9 AM - broken): `0fc23d7` ⚠️ Missing short codes for new KC questions
+- Bot (Jan 9 PM - fixed): `511c1c5`
+- Analytics: `5a0bd6e`
+
+### Error Handling Fix
+Fixed bug where deferred interactions silently failed. Users now see error message instead of stuck quiz.
+
+### Current Quiz Paths (from ROOT)
+
+```
+ROOT: "What are you looking for help with?"
+├── "Music" → music_q2
+├── "Production" → production_q2
+└── "Production + Musicianship" → hybrid
+```
+
+**Music Path:**
+```
+music_q2 ("How do you think about chords?")
+├── "Don't know" → profile_studio_mf (BEGINNER - short path!)
+├── "By shape/feel" → profile_studio_mf (BEGINNER - short path!)
+├── "By number/function" → music_functional_check → music_advanced
+└── "Can explain function" → music_advanced → music_advanced_topics
+```
+
+**Production Path:**
+```
+production_q2 ("What feels hardest?")
+├── "Setting things up" → production_daw
+├── "Knowing why to use tools" → production_mix
+├── "Translating ideas" → hybrid (!)
+├── "Comfortable with basics" → production_advanced
+└── "Multiple/not sure" → profile_studio
+```
+
+**Hybrid Path (longest):**
+```
+hybrid → hybrid_platform → hybrid_use_case_* → self_assess_daw
+→ self_assess_music → self_assess_engineering → profile_studio
+→ profile_biz → profile_barrier → OUTCOME
+```
+
+## How It Works
+
+### Skill-Adaptive Selection
+The bot tracks your demonstrated skill level per category. When selecting the next KC question:
+1. Looks at questions available for the current node (`after_nodes`)
+2. Targets one level above your demonstrated ability
+3. Adds randomness to prevent predictability
+
+### Keep Going Feature
+After the quiz outcome, users who got 1+ correct can click "Keep Going" to answer **bonus questions** (51 available). Same skill-adaptive logic applies.
+
+## Future Considerations
+
+### Topic Tags (not implemented)
+Could replace `after_nodes` strings with topic-based boolean columns:
+
+| id | theory | mixing | synthesis | hardware |
+|----|--------|--------|-----------|----------|
+| kc_fifth | ✓ |  |  |  |
+| kc_predelay |  | ✓ |  |  |
+
+Then bot logic: "Show questions matching topics relevant to this path"
+
+**Decision**: Current `after_nodes` system works well enough after redistribution. Topic tags would be a larger refactor for marginal benefit.
+
+
+---
+
+# docs/ARCHETYPE_ANALYSIS.md
+
+# Archetype Analysis & Virtual Test Runs
+
+## The 10 Archetypes
+
+| Archetype | Description | SHOULD Win When... | Current Max Score |
+|-----------|-------------|-------------------|-------------------|
+| **CURIOUS_CREATIVE** | Has ideas, needs tech skills | Musician wanting to produce | ~9 (DOMINATES) |
+| **CREATIVE_CURIOUS** | New to creative, exploring | Complete beginner, hobbyist | ~3-4 |
+| **SONGWRITER_COLLAB** | Works with engineers | Singer working with producers | ~4 (rare) |
+| **BEATMAKER** | Beat/track focused | Hip-hop producer, beat maker | ~5 (rare path) |
+| **VALIDATOR** | Wants systematic review | Tried before, knows has gaps | ~4-6 |
+| **PROTEGY** | Dunning-Kruger | Claims advanced, has blind spots | ~3-4 (KC could help) |
+| **NETWORKER** | Values community | Wants feedback, collaboration | ~3-4 |
+| **RESEARCHER** | Self-directed DIY | Wants resources, not hand-holding | ~3-4 |
+| **CONVERT** | Ready to commit | High intent, ready to enroll | ~5 (rare path) |
+| **OMAKASE** | Guide me | Overwhelmed, needs direction | ~11 (DOMINATES) |
+
+## Problem: Archetype Imbalance
+
+### Currently Overweighted
+- **OMAKASE**: "Don't know where to start" = +3, "not sure" answers = +1-2 each. Accumulates to 11 easily.
+- **CURIOUS_CREATIVE**: Every production beginner answer = +2. Stacks to 9.
+
+### Currently Underweighted (rarely top 2)
+- **SONGWRITER_COLLAB**: Only +3 on one specific answer (music_advanced_topics: "Songwriting and composition")
+- **BEATMAKER**: Only significant on hybrid_use_case_pc: "Beat making/hip-hop" (+3)
+- **CONVERT**: Only +3 on "Nothing, I'm ready" barrier answer
+- **RESEARCHER**: Only +2-3 scattered, never accumulates enough
+
+---
+
+## Virtual Test Runs
+
+### Test 1: Music Beginner Path (Current Behavior)
+```
+root: Music (opt 0) → CREATIVE_CURIOUS: +2
+music_q2: Don't know chords (opt 0) → CURIOUS_CREATIVE: +2, PROTEGY: +1
+profile_studio_mf: Just getting started (opt 4) → CURIOUS_CREATIVE: +2, OMAKASE: +1
+profile_biz_mf: Just for the love (opt 0) → CREATIVE_CURIOUS: +1
+profile_barrier_mf: Don't know where to start (opt 2) → OMAKASE: +3, CURIOUS_CREATIVE: +1
+```
+**Result**: CURIOUS_CREATIVE: 5, OMAKASE: 4, CREATIVE_CURIOUS: 3
+**Horoscope**: "creative ideas need tech skills" + "open to guidance" + "curious about production"
+**Problem**: Same as everyone else. No differentiation.
+
+---
+
+### Test 2: Beatmaker Path (SHOULD get BEATMAKER top)
+```
+root: Production (opt 1) → CURIOUS_CREATIVE: +2
+production_q2: Translating ideas (opt 2) → BEATMAKER: +2, CONVERT: +1
+hybrid: Accountability (opt 2) → CONVERT: +3
+hybrid_platform: Windows (opt 1) → BEATMAKER: +1
+hybrid_use_case_pc: Beat making/hip-hop (opt 1) → BEATMAKER: +3
+```
+**Result**: BEATMAKER: 6, CONVERT: 4, CURIOUS_CREATIVE: 2
+**Status**: This path WORKS if they go through hybrid_use_case_pc. But if they continue to [sheet-id-redacted]
+
+```
+(continuing from hybrid_use_case_pc: Songwriting/producing (opt 3))
+self_assess_daw: Beginner (opt 0) → CURIOUS_CREATIVE: +3
+self_assess_music: Beginner (opt 0) → CURIOUS_CREATIVE: +2, OMAKASE: +1
+self_assess_engineering: Beginner (opt 0) → PROTEGY: +2, CURIOUS_CREATIVE: +1
+profile_studio: Just getting started (opt 4) → CURIOUS_CREATIVE: +2, OMAKASE: +1
+profile_biz: Part-time gigs (opt 2) → BEATMAKER: +2, NETWORKER: +1
+profile_barrier: Nothing, I'm ready (opt 4) → CONVERT: +3
+```
+**Result with self-assess**: CURIOUS_CREATIVE: 10, CONVERT: 4, BEATMAKER: 3, OMAKASE: 2
+**Problem**: BEATMAKER got overwhelmed by CURIOUS_CREATIVE stacking.
+
+---
+
+### Test 3: Songwriter Path (SHOULD get SONGWRITER_COLLAB top)
+```
+root: Music (opt 0) → CREATIVE_CURIOUS: +2
+music_q2: Can explain chord function (opt 3) → CREATIVE_CURIOUS: +2, SONGWRITER_COLLAB: +1
+music_advanced: Second ear/conversation (opt 1) → NETWORKER: +2, CREATIVE_CURIOUS: +1
+profile_studio: Just an instrument (opt 3) → CREATIVE_CURIOUS: +2, SONGWRITER_COLLAB: +1
+profile_biz: Part-time gigs (opt 2) → BEATMAKER: +2, NETWORKER: +1
+profile_barrier: Time (opt 0) → NETWORKER: +1
+```
+**Result**: CREATIVE_CURIOUS: 7, NETWORKER: 4, SONGWRITER_COLLAB: 2, BEATMAKER: 2
+**Problem**: SONGWRITER_COLLAB barely reaches threshold, never dominates.
+
+---
+
+### Test 4: Ready to Commit (SHOULD get CONVERT top)
+```
+root: Production + Musicianship (opt 2) → OMAKASE: +1, NETWORKER: +1
+hybrid: Accountability (opt 2) → CONVERT: +3
+hybrid_platform: Mac (opt 0) → CREATIVE_CURIOUS: +1
+hybrid_use_case_mac: Commercial/studio (opt 2) → VALIDATOR: +2
+(goes to self_assess path...)
+profile_barrier: Nothing, I'm ready (opt 4) → CONVERT: +3
+```
+**Result**: CONVERT: 6, VALIDATOR: ~4, OMAKASE: ~4
+**Status**: CONVERT can win but only with very specific path.
+
+---
+
+### Test 5: Self-Directed Researcher (SHOULD get RESEARCHER top)
+```
+root: Production + Musicianship (opt 2) → OMAKASE: +1, NETWORKER: +1
+hybrid: I prefer to work alone (opt 4) → RESEARCHER: +3
+hybrid_platform: Mac (opt 0) → CREATIVE_CURIOUS: +1
+hybrid_use_case_mac: Film/media scoring (opt 1) → CREATIVE_CURIOUS: +2, VALIDATOR: +1
+self_assess_daw: Advanced (opt 2) → CREATIVE_CURIOUS: +2
+self_assess_music: Advanced (opt 2) → CREATIVE_CURIOUS: +2, RESEARCHER: +1
+self_assess_engineering: Advanced (opt 2) → RESEARCHER: +2
+profile_studio: Starship Enterprise (opt 1) → RESEARCHER: +2
+profile_biz: Full-time pro (opt 1) → RESEARCHER: +2, VALIDATOR: +1
+profile_barrier: Money (opt 1) → RESEARCHER: +1
+```
+**Result**: RESEARCHER: 11, CREATIVE_CURIOUS: 7, VALIDATOR: 2
+**Status**: RESEARCHER CAN win with very specific path (alone + advanced + pro).
+
+---
+
+### Test 6: Imposter Detection (Advanced claim, misses KC)
+
+**Current path (no KC influence)**:
+```
+root: Production (opt 1) → CURIOUS_CREATIVE: +2
+production_q2: Comfortable with basics (opt 3) → VALIDATOR: +2
+production_advanced: Both/want community (opt 2) → NETWORKER: +2, CONVERT: +1
+profile_studio: Starship Enterprise (opt 1) → RESEARCHER: +2
+profile_biz: Full-time pro (opt 1) → RESEARCHER: +2, VALIDATOR: +1
+profile_barrier: Nothing, I'm ready (opt 4) → CONVERT: +3
+```
+**Result**: CONVERT: 4, RESEARCHER: 4, VALIDATOR: 3, CURIOUS_CREATIVE: 2, NETWORKER: 2
+
+**If this person claims "Advanced" in self-assess but MISSES L1-L2 KC questions:**
+- Should boost PROTEGY ("needs exposure to gaps")
+- Should reduce VALIDATOR (they don't actually know their gaps)
+
+---
+
+## KC-Based Archetype Adjustments (Proposed)
+
+### Detection Logic
+| Self-Assessment | KC Performance | Adjustment |
+|-----------------|----------------|------------|
+| "Beginner" | ≥66% correct on L2+ | +3 VALIDATOR ("you know more than you think") |
+| "Beginner" | ≥66% correct on L2+ | -2 OMAKASE (less guidance needed) |
+| "Advanced" | <50% correct | +3 PROTEGY ("Dunning-Kruger detected") |
+| "Advanced" | <50% correct | -2 RESEARCHER (not as self-sufficient as claimed) |
+| "Intermediate" | ≥66% on target level | +2 VALIDATOR (confirms gaps awareness) |
+| Any | Misses theory but aces production | +2 CURIOUS_CREATIVE (tech skills, needs music theory) |
+| Any | Aces theory but misses production | +2 CREATIVE_CURIOUS (music knowledge, needs tech skills) |
+
+### Specific Error Patterns
+| KC Question | Wrong Answer | Archetype Signal |
+|-------------|--------------|------------------|
+| kc_vco (oscillator) | "LFO" | +2 PROTEGY (knows term, wrong application) |
+| kc_fifth | "5" (count confusion) | +1 CREATIVE_CURIOUS (needs fundamentals) |
+| kc_enharmonic_fm | "Doesn't matter" | +1 BEATMAKER (pragmatic, not detail-focused) |
+| kc_predelay | Any wrong | +1 CURIOUS_CREATIVE (needs mixing fundamentals) |
+| Any L4+ question | Correct | +1 RESEARCHER (deep knowledge, self-directed) |
+
+---
+
+## Deficiencies Found
+
+### Critical Issues
+1. **SONGWRITER_COLLAB never wins**: Max possible ~4-5, always beaten by others
+2. **BEATMAKER requires very specific path**: Only wins if they pick "Beat making/hip-hop" AND don't go through self-assess
+3. **OMAKASE too dominant**: "Don't know where to start" (+3) is picked by most beginners
+
+### Weight Rebalancing Needed
+1. Reduce `profile_barrier[2]` (don't know where to start) from OMAKASE +3 to +1
+2. Add SONGWRITER_COLLAB weight to `profile_biz[2]` (part-time gigs) +2
+3. Add BEATMAKER weight to production path answers
+4. Add more CONVERT triggers (they're ready to buy!)
+
+### New Questions Needed
+To differentiate SONGWRITER_COLLAB:
+- "Do you primarily write music that others perform or produce?"
+- Correct → +3 SONGWRITER_COLLAB
+
+To differentiate BEATMAKER:
+- "Are you most interested in making beats, loops, or full productions?"
+- "Beats/loops" → +3 BEATMAKER
+
+---
+
+## Implementation Priority
+
+1. **High**: KC-based adjustment function (compare self-assess vs demonstrated level)
+2. **High**: Reduce OMAKASE weight on "don't know where to start"
+3. **Medium**: Add more paths to SONGWRITER_COLLAB, BEATMAKER
+4. **Low**: Error-specific archetype signals
+
+---
+
+## Changes Implemented (Jan 8, 2026)
+
+### KC-Based Archetype Adjustments
+Added `applyKCArchetypeAdjustments()` function that modifies archetype scores based on:
+- **Imposter Syndrome Detection**: Claims beginner but aces KC → +3 VALIDATOR, -2 OMAKASE
+- **Dunning-Kruger Detection**: Claims advanced but fails KC → +3 PROTEGY, -2 RESEARCHER
+- **Skill Imbalance**: Theory strong/production weak (or vice versa) → appropriate archetype boost
+
+### Weight Rebalancing
+| Answer | Before | After |
+|--------|--------|-------|
+| "Don't know where to start" | OMAKASE +3 | OMAKASE +1, VALIDATOR +1, CURIOUS_CREATIVE +1 |
+| "Tried before, got stuck" | VALIDATOR +2 | VALIDATOR +3 |
+| "Time" barrier | NETWORKER +1 | NETWORKER +2 |
+| "Money" barrier | RESEARCHER +1 | RESEARCHER +2 |
+| "Just an instrument" | SONGWRITER_COLLAB +1 | SONGWRITER_COLLAB +2 |
+| "Part-time gigs" | (none) | SONGWRITER_COLLAB +1 |
+| "Just for the love" (music) | (none) | SONGWRITER_COLLAB +1 |
+
+### Expected New Virtual Test Results
+
+**Test 1: Music Beginner (AFTER rebalancing)**
+```
+CURIOUS_CREATIVE: 5, OMAKASE: 2, CREATIVE_CURIOUS: 3, VALIDATOR: 1
+```
+Better balance - OMAKASE no longer dominates.
+
+**Test 3: Songwriter Path (AFTER rebalancing)**
+```
+CREATIVE_CURIOUS: 7, SONGWRITER_COLLAB: 5, NETWORKER: 4
+```
+SONGWRITER_COLLAB can now reach top 2!
+
+**Test with KC Adjustment (Claims beginner, aces KC)**
+```
+Original: CURIOUS_CREATIVE: 5, OMAKASE: 4
+After KC adj: CURIOUS_CREATIVE: 5, VALIDATOR: 4, OMAKASE: 2
++ Insight: "You know more than you think — validation could help you see your strengths"
+```
+
+
+---
+
+# docs/CPE_SHEET_GUIDE.md
+
+# CPE Sheet Navigation Guide
+
+**Sheet:** BK-Contact-Payment-Enrollment
+**ID:** `[id-redacted]`
+**Access:** Read-only for analytics
+
+---
+
+## Overview
+
+The CPE sheet is the **legacy source of truth** for customer data, payments, and residency status. It predates the EnrollmentQueue system and contains years of historical data.
+
+---
+
+## Tabs
+
+### 1. Contacts Tab
+
+Master list of all customers/contacts.
+
+**Key Columns:**
+
+| Column | Header | Description |
+|--------|--------|-------------|
+| A | Full Name | Customer name |
+| B | email | Primary email |
+| C | NOTES | Brief notes about customer |
+| G | phone | Phone number |
+| H | Current Balance | Outstanding balance (negative = owes money) |
+| I | TOTAL PAID | Lifetime payment total |
+| J | Late Flag | Checkmark if late on payment |
+| T | **AUTH** | **Residency/course status** (see below) |
+| U | DISCORD NAME | Discord username (often empty) |
+| V | DISCORD ID | Discord snowflake ID (aspirational - not populated) |
+| W | REMAINING | Days remaining (formula, may be empty) |
+| AN | RESIDENCY STATUS | Legacy status field |
+
+### AUTH Column Format (Column T)
+
+The AUTH column contains space-separated codes:
+
+| Code | Meaning |
+|------|---------|
+| `R_` | Resident (no days calculated) |
+| `R_360` | Resident with 360 days remaining |
+| `R_30` | Resident with 30 days remaining |
+| `ABL` | Took Ableton course |
+| `LOG` | Took Logic course |
+| `MBE` | Took Music Business Essentials |
+| `MIX_p` | Took Mixing course (private) |
+| `SCH` | Has scholarship |
+
+**Examples:**
+- `R_360` = Active resident, 360 days left
+- `ABL R_279` = Took Ableton, 279 days residency left
+- `R_172 SCH` = 172 days left, has scholarship
+- `R_` = Resident but days not calculated (needs update)
+
+---
+
+### 2. PaymentHistory Tab
+
+Double-entry ledger for all financial transactions.
+
+**Key Columns:**
+
+| Column | Header | Description |
+|--------|--------|-------------|
+| A | NAME | Customer name |
+| B | DATE | Transaction date (M/D/YY format) |
+| C | NOTES | Description (e.g., "join MIX_p", "renewed residency") |
+| D | PAYMENT (+) or charge (-) | Amount with sign |
+| E | ADJUSTED TOTAL | Running adjustment |
+| F | BALANCE SNAPSHOT | Balance at time of entry |
+| G | Current Balance | Current balance (formula) |
+| L | Status | LATE if overdue |
+| O | is CHARGE | Checkmark for charge rows |
+| P | COURSE | Course code (for charges) |
+
+**Transaction Pattern:**
+
+Every purchase creates **two rows**:
+1. **Charge row**: Negative amount, course code, "is CHARGE" checked
+2. **Payment row**: Positive amount, no course code
+
+**Example - Residency Renewal:**
+```
+Row 1537: Sherryl | 12/11/25 | renewed residency | -$700.00 | ... | ✓ (charge)
+Row 1538: Sherryl | 12/11/25 | renewed residency | +$700.00 | ... |   (payment)
+```
+
+**Example - Workshop Purchase:**
+```
+Row 1536: Sherryl | 12/13/25 | bought workshop | -$20.00 | [sheet-id-redacted]_HRM_w | ✓
+(payment row would follow if paid)
+```
+
+---
+
+## Common Queries
+
+### Find a customer's current status
+
+1. Search Contacts tab by name/email
+2. Check **AUTH column (T)** for `R_xxx` pattern
+3. Check **Current Balance (H)** for outstanding amounts
+
+### Find a customer's payment history
+
+1. Search PaymentHistory tab by name
+2. Look for matching charge/payment pairs
+3. Most recent entries are at the bottom
+
+### Check if residency is active
+
+1. Find customer in Contacts
+2. Look at AUTH column for `R_<number>`
+3. Number = days remaining
+4. No number after `R_` = needs manual calculation
+
+---
+
+## Important Notes
+
+1. **Discord IDs are NOT populated** - The DISCORD ID column (V) exists but is empty for all contacts. This is a known gap.
+
+2. **Residency days are semi-manual** - The `R_xxx` value in AUTH is updated when residency is renewed, but it's not automatically decremented daily.
+
+3. **Balance can be forgiven** - A negative balance doesn't always mean collection is needed. Small amounts (like workshop add-ons) may be forgiven.
+
+4. **This is the legacy system** - New Stripe purchases go to EnrollmentQueue. Eventually, residency tracking will move there too.
+
+---
+
+## Relationship to Other Sheets
+
+```
+CPE Sheet (legacy)              EnrollmentQueue (new)
+├── Contacts                    ├── Stripe purchases
+│   └── R_xxx = residency       │   └── discord_id (via /activate)
+├── PaymentHistory              │   └── end_date (from metadata)
+│   └── charge/payment pairs    │   └── status (pending/activated)
+└── [No discord_id]             └── [Source of truth for new purchases]
+```
+
+---
+
+## When to Use Each
+
+| Need | Use |
+|------|-----|
+| Look up customer history | CPE Contacts |
+| Find payment records | CPE PaymentHistory |
+| Check new Stripe purchases | EnrollmentQueue |
+| Update residency status | CPE Contacts AUTH column |
+| Link Discord accounts | EnrollmentQueue (future) |
+
+---
+
+*Last updated: Dec 16, 2025*
+
+
+---
+
+# docs/SIGNUP_ASSIGNMENT_GUIDE.md
+
+# SIGN-UP Sheet Assignment Guide
+
+> For Claude: How to assign instructor dates on the BeatKitchen-Deputies SIGN-UP tab
+
+---
+
+## Overview
+
+The SIGN-UP tab in BeatKitchen-Deputies (Sheet ID: `[id-redacted]`) manages instructor scheduling for Office Hours and Gym events. Nathan assigns instructors based on their availability requests.
+
+## Sheet Structure
+
+| Column | Purpose |
+|--------|---------|
+| A | Date |
+| B | Time |
+| D | Event Type (OFFICE HOURS, THEORY GYM, PRODUCTION GYM, etc.) |
+| E-S | Availability matrix (instructors put initials here) |
+| T | ASSIGNED (use @Name format for data validation) |
+| U | Confirmed checkmark (✓) - **NEVER TOUCH IF PRESENT** |
+| V | ACCEPT (instructor initials to confirm) |
+| X | Status (EXPIRED, CLOSED!) |
+
+## Initials Mapping
+
+```
+JM    → @Jon Mattox
+JAM   → @Jam Phelps (also lowercase 'jam')
+KM    → @Kallie
+CZ    → @Cato Zane
+SH    → @Scott Hampton
+BK    → @Ben Krueger
+CINN  → @Cinnamontal
+NR    → @Nathan Rosenberg
+```
+
+## Critical Rules
+
+### 1. NEVER Touch Confirmed Rows
+If Column U has a checkmark (✓), that row is **LOCKED**. Instructors have already transferred confirmed dates to their personal calendars. Changing these causes coordination chaos.
+
+### 2. Skip Existing Assignments
+Don't overwrite Column T if it already has a value, unless explicitly asked. The script should only assign to empty cells.
+
+### 3. Weekly Beat Challenge = Nathan
+Nathan hosts all Weekly Beat Challenge events. Don't reassign these. They don't count against distribution totals.
+
+### 4. First Week = Nathan (Placeholder)
+Jan 4-5 dates go to Nathan as placeholders for late sign-ups.
+
+## Distribution Rules
+
+### Instructor Targets (approximate)
+- **Nathan**: Takes the MOST (budget + placeholders) - typically 35-45
+- **Jon Mattox, Scott Hampton, Jam Phelps, Kallie**: ~12-15 each, balanced
+- **Ben Krueger**: Up to 10 (Office Hours only)
+- **Cato Zane**: Up to 8 (Office Hours only)
+
+### Constraints
+1. **Jon ≤ Scott**: Jon should NOT have more assignments than Scott
+2. **Cato/Ben = OH only**: They only do Office Hours, not Gyms
+3. **Separate OH and Gym pools**: Weight instructors by what they sign up for
+
+### Nathan's Preferences
+- **Prefers**: Theory Gym
+- **Least prefers**: Production Gym (delegate to others when possible)
+- **Avoid**: 5 AM and 9 PM slots (leave for others or as straggler picks)
+- **Goal**: Appear 1x/month in each regular timeslot for visibility
+
+## Variety Rules
+
+### Avoid Consecutive Same-Person Runs
+The sheet is organized by timeslot blocks. Attendees shouldn't see the same instructor every week. Alternate instructors within each timeslot.
+
+**Example of good alternation:**
+```
+Sun 1pm OH: Jam → Kallie → Jam → Kallie → Nathan → Jam
+```
+
+**Not this:**
+```
+Sun 1pm OH: Jam → Jam → Jam → Jam → Jam → Jam → Jam
+```
+
+When only one person is available from the matrix AND they're the same as the last assignment, use Nathan to break it up.
+
+## Scripts
+
+### `scripts/write_assignments.py`
+Writes assignments to column T. Key features:
+- Processes in sheet row order (critical for variety)
+- Tracks `last_assigned` to avoid consecutive runs
+- Respects all distribution rules and caps
+
+### `scripts/generate_assignments.py`
+Read-only analysis that generates proposed assignments without writing.
+
+### `scripts/read_signup_sheet.py`
+Analyzes the sheet to show availability and current state.
+
+## Workflow
+
+1. **Read the sheet** - Understand current state, which rows need assignment
+2. **Check for confirmed rows** - Never touch rows with ✓ in column U
+3. **Apply distribution rules** - Balance instructors, respect caps
+4. **Ensure variety** - Alternate within timeslots, use Nathan to break runs
+5. **Write assignments** - Update column T with @Name format
+6. **Mark changes** - If swapping existing assignments, put "NR" in column S to track
+
+## After Assignment
+
+Nathan announces to instructors via Discord to initial column V to accept their dates. Once Nathan checks column U (✓), the date appears on the calendar.
+
+## Common Tasks
+
+### "Assign the signup sheet"
+1. Read current state
+2. Identify unassigned rows with availability (skip closed/expired)
+3. Apply rules, generate assignments
+4. Write to column T
+5. Report distribution summary
+
+### "Give Nathan more timeslot coverage"
+1. Identify timeslots where Nathan appears <1x/month
+2. Find candidates to swap (pick from middle of schedule, not first/last)
+3. Swap 1 date per timeslot, mark with "NR" in column S
+4. Spread losses across multiple instructors (1 each max)
+
+### "Rebalance distribution"
+1. Check current totals per instructor
+2. Identify who's over/under target
+3. Propose swaps that improve balance
+4. Never touch confirmed (✓) rows
+
+---
+
+*Last updated: December 2025*
